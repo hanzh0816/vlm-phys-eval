@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vlm-phys-eval"
+version = "0.1.0"
+description = "Model-independent research evaluation of physical and general VLM capabilities"
+requires-python = ">=3.11"
+dependencies = [
+  "PyYAML", "numpy", "pandas", "Pillow", "requests", "huggingface-hub",
+  "pyarrow", "opencv-python-headless"
+]
+
+[project.optional-dependencies]
+qwen = ["torch", "transformers", "peft", "accelerate", "qwen-vl-utils"]
+judge = ["torch", "transformers", "sentencepiece"]
+prepare = ["gdown", "tensorflow-cpu"]
+test = ["scikit-learn"]
+
+[project.scripts]
+vlm-phys-eval = "vlm_phys_eval.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+vlm_phys_eval = ["vendor/*.yaml"]
