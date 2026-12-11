@@ -1,0 +1,166 @@
+import json
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from vlm_phys_eval.cli import main
+from vlm_phys_eval.common import metric
+from vlm_phys_eval.config import load_suite, read_config
+from vlm_phys_eval.data import write_jsonl
+from vlm_phys_eval.media import frame_indices
+from vlm_phys_eval.runner import evaluate
+
+
+class FakeModel:
+    def __init__(self):
+        self.calls = []
+        self.closed = False
+
+    def generate(self, messages, generation):
+        self.calls.append((messages, generation))
+        return str(len(self.calls))
+
+    def close(self):
+        self.closed = True
+
+
+class RunnerTests(unittest.TestCase):
+    def test_evaluate_fails_fast_when_prepared_data_missing_without_loading_model(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            suite = {
+                "output_root": str(root / "outputs"),
+                "benchmarks": [{"name": "missing", "protocol": "p", "data_dir": str(root / "missing"), "score_seed": 0, "generation": {}}],
+            }
+            with patch("vlm_phys_eval.runner.registry.model", side_effect=AssertionError("model loaded despite missing data")):
+                with self.assertRaises(FileNotFoundError):
+                    evaluate(suite, {"name": "fake"}, root / "results.json")
+
+    def test_evaluate_saves_per_benchmark_and_skips_completed_on_rerun(self):
+        class OkBench:
+            def __init__(self):
+                self.predict_calls = 0
+
+            def predict(self, sample, model, config):
+                self.predict_calls += 1
+                return model.generate(sample["messages"], config["generation"])
+
+            def score(self, samples, predictions, config):
+                return {"metrics": [metric("accuracy", 100.0, len(samples))], "samples": [{"id": s["id"]} for s in samples]}
+
+        class FailingBench(OkBench):
+            def predict(self, sample, model, config):
+                raise RuntimeError("simulated crash on second benchmark")
+
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            for name in ("first", "second"):
+                write_jsonl(root / "data" / name / "samples.jsonl", [
+                    {"id": f"{name}-1", "messages": [{"role": "user", "content": []}], "target": "secret"},
+                ])
+            suite = {
+                "output_root": str(root / "outputs"),
+                "benchmarks": [
+                    {"name": "first", "protocol": "p1", "data_dir": str(root / "data/first"), "score_seed": 0, "generation": {}},
+                    {"name": "second", "protocol": "p2", "data_dir": str(root / "data/second"), "score_seed": 0, "generation": {}},
+                ],
+            }
+            output = root / "results.json"
+            first_bench, failing_bench = OkBench(), FailingBench()
+            first_model = FakeModel()
+            modules = {"first": first_bench, "second": failing_bench}
+            with patch("vlm_phys_eval.runner.registry.model", return_value=first_model), patch("vlm_phys_eval.runner.registry.benchmark", side_effect=modules.__getitem__):
+                with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+                    evaluate(suite, {"name": "fake"}, output)
+            self.assertTrue(first_model.closed)
+            partial = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(list(partial["benchmarks"]), ["first"])
+            self.assertNotIn("samples", partial["benchmarks"]["first"])
+            self.assertEqual(partial["benchmarks"]["first"]["metrics"][0]["value"], 100.0)
+
+            second_bench = OkBench()
+            resumed_model = FakeModel()
+            modules["second"] = second_bench
+            with patch("vlm_phys_eval.runner.registry.model", return_value=resumed_model), patch("vlm_phys_eval.runner.registry.benchmark", side_effect=modules.__getitem__):
+                evaluate(suite, {"name": "fake"}, output)
+            self.assertEqual(first_bench.predict_calls, 1)
+            self.assertEqual(second_bench.predict_calls, 1)
+            self.assertTrue(resumed_model.closed)
+            final = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(set(final["benchmarks"]), {"first", "second"})
+
+            # Re-running when everything is already done does not even load the model.
+            with patch("vlm_phys_eval.runner.registry.model", side_effect=AssertionError("model loaded unnecessarily")):
+                evaluate(suite, {"name": "fake"}, output)
+
+    def test_gpu_scorer_runs_after_model_close_and_seeds_after_import(self):
+        model = FakeModel()
+
+        class GpuScoredBench:
+            GPU_SCORER = True
+
+            def predict(self, sample, loaded_model, config):
+                return loaded_model.generate(sample["messages"], config["generation"])
+
+            def score(self, samples, predictions, config):
+                self.model_closed_during_score = model.closed
+                self.random_draw = random.random()
+                return {"metrics": [metric("accuracy", 50.0, len(samples))], "samples": []}
+
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            write_jsonl(root / "data/gpu_bench/samples.jsonl", [
+                {"id": "q1", "messages": [{"role": "user", "content": []}], "target": "A"},
+                {"id": "q2", "messages": [{"role": "user", "content": []}], "target": "B"},
+            ])
+            suite = {
+                "output_root": str(root / "outputs"),
+                "benchmarks": [
+                    {"name": "gpu_bench", "protocol": "p", "data_dir": str(root / "data/gpu_bench"), "score_seed": 0, "generation": {}},
+                ],
+            }
+            bench = GpuScoredBench()
+
+            def import_benchmark(name):
+                random.seed(42)  # Simulates upstream modules that seed on import.
+                return bench
+
+            output = root / "results.json"
+            with patch("vlm_phys_eval.runner.registry.model", return_value=model), patch("vlm_phys_eval.runner.registry.benchmark", side_effect=import_benchmark):
+                evaluate(suite, {"name": "fake"}, output)
+            self.assertTrue(bench.model_closed_during_score)
+            self.assertEqual(bench.random_draw, random.Random(0).random())
+            saved = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(saved["benchmarks"]["gpu_bench"]["metrics"][0]["value"], 50.0)
+
+    def test_benchmark_selection_uses_requested_names_and_rejects_typos(self):
+        suite = Path(__file__).parents[1] / "configs/full.yaml"
+        selected = load_suite(suite, ["quantiphy", "mme", "erqa"])["benchmarks"]
+        self.assertEqual([row["name"] for row in selected], ["quantiphy", "mme", "erqa"])
+        self.assertEqual(Path(selected[0]["data_dir"]).name, "quantiphy-uniform16")
+        with self.assertRaises(KeyError):
+            load_suite(suite, ["mmee"])
+
+    def test_cli_adapter_override_preserves_base_config_and_passes_output(self):
+        config = Path(__file__).parents[1] / "configs/models/base.yaml"
+        argv = ["vlm-phys-eval", "--model", str(config), "--adapter", "/tmp/checkpoint-42",
+                "--name", "finetuned", "--output", "/tmp/results.json", "--limit", "2"]
+        with patch("sys.argv", argv), patch("vlm_phys_eval.cli.load_suite", return_value={}), patch("vlm_phys_eval.cli.evaluate", return_value=Path("/tmp/results.json")) as run:
+            main()
+        _, model, output, limit = run.call_args.args
+        expected = {**read_config(config), "adapter_path": "/tmp/checkpoint-42", "name": "finetuned"}
+        self.assertEqual(model, expected)
+        self.assertEqual(output, "/tmp/results.json")
+        self.assertEqual(limit, 2)
+
+    def test_fps_sampling_preserves_indices_and_pre_cap_count(self):
+        self.assertEqual(frame_indices(120, 30, {"mode": "fps", "fps": 1, "frame_factor": 2, "min_frames": 4, "max_frames": 768}), ([0, 40, 79, 119], 4))
+        # The PAI HF path samples at 2 fps, then caps that sequence, using floor
+        # indices for the second selection rather than resampling the source.
+        self.assertEqual(frame_indices(120, 30, {"mode": "fps", "fps": 2, "frame_factor": 2, "min_frames": 4, "uniform_cap": 3}), ([0, 51, 119], 8))
+
+
+if __name__ == "__main__":
+    unittest.main()
