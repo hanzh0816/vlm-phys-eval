@@ -1,0 +1,5 @@
+name: mme
+protocol: original-release
+generation:
+  max_new_tokens: 16
+  do_sample: false

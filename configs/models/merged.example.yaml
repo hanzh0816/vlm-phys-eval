@@ -1,0 +1,7 @@
+name: merged-model
+adapter: qwen3_vl
+model_path: /absolute/path/to/merged-hf-model
+adapter_path: null
+dtype: bfloat16
+device_map: auto
+attn_implementation: sdpa

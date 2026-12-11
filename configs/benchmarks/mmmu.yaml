@@ -1,0 +1,5 @@
+name: mmmu
+protocol: validation-official-zero-shot
+generation:
+  max_new_tokens: 128
+  do_sample: false

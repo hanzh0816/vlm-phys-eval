@@ -1,0 +1,6 @@
+name: intphys2
+protocol: official-transformers-main-1fps-3prompts-2repeats
+repeats: [1, 2]
+generation:
+  max_new_tokens: 512
+  do_sample: false

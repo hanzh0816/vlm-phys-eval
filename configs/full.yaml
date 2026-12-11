@@ -1,0 +1,12 @@
+data_root: ../data
+output_root: ../outputs
+score_seed: 0
+benchmarks:
+  - benchmarks/quantiphy.yaml
+  - benchmarks/intphys2.yaml
+  - benchmarks/erqa.yaml
+  - benchmarks/paibench_u.yaml
+  - benchmarks/mindcube.yaml
+  - benchmarks/mmmu.yaml
+  - benchmarks/mme.yaml
+  - benchmarks/lingoqa.yaml

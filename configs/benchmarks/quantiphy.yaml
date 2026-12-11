@@ -1,0 +1,7 @@
+name: quantiphy
+protocol: original-zero-shot-uniform-16-frames
+data_subdir: quantiphy-uniform16
+num_frames: 16
+generation:
+  max_new_tokens: 100000
+  do_sample: false

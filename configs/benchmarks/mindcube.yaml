@@ -1,0 +1,5 @@
+name: mindcube
+protocol: official-raw-qa-full
+generation:
+  max_new_tokens: 4096
+  do_sample: false

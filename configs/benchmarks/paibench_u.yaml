@@ -1,0 +1,6 @@
+name: paibench_u
+protocol: official-lmms-direct-hf-32frames
+generation:
+  max_new_tokens: 32
+  num_beams: 1
+  do_sample: false
