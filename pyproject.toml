@@ -9,14 +9,10 @@ description = "Model-independent research evaluation of physical and general VLM
 requires-python = ">=3.11"
 dependencies = [
   "PyYAML", "numpy", "pandas", "Pillow", "requests", "huggingface-hub",
-  "pyarrow", "opencv-python-headless"
+  "pyarrow", "opencv-python-headless",
+  "torch", "transformers", "peft", "accelerate", "qwen-vl-utils",
+  "sentencepiece", "gdown", "tensorflow-cpu", "scikit-learn"
 ]
-
-[project.optional-dependencies]
-qwen = ["torch", "transformers", "peft", "accelerate", "qwen-vl-utils"]
-judge = ["torch", "transformers", "sentencepiece"]
-prepare = ["gdown", "tensorflow-cpu"]
-test = ["scikit-learn"]
 
 [project.scripts]
 vlm-phys-eval = "vlm_phys_eval.cli:main"

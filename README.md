@@ -6,13 +6,13 @@
 
 ## 使用
 
-在 **Delta** 上运行。全新环境的安装方式：
+使用 Python 3.11 或更高版本创建虚拟环境。默认安装包含模型推理、数据准备、评分和测试所需的依赖。
 
 ```bash
 cd ~/code/vlm-phys-eval
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e '.[qwen,prepare,judge,test]'
+python3 -m pip install -e .
 ```
 
 评测默认所有选中的 benchmark 数据已经准备好（存在 `data/<bench>/samples.jsonl`），缺失时在加载模型前直接报错。
