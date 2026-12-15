@@ -31,11 +31,11 @@ CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
 # 直接在基础配置上挂载任意 LoRA checkpoint
 CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml \
-  --adapter /path/to/checkpoint --name finetuned \
-  --output outputs/finetuned-full.json
+  --adapter /path/to/run/checkpoint-190 --name MJCF-Full-190 \
+  --output outputs/mjcf-full-190.json
 ```
 
-先修改 `configs/models/*.yaml` 中的权重路径。`base.yaml` 加载基础权重，`finetuned.yaml` 加载基础权重和指定的 LoRA，`merged.example.yaml` 加载已合并的权重。用 `CUDA_VISIBLE_DEVICES` 选择评测用的 GPU，`--adapter` 和 `--name` 可以覆盖 LoRA 路径和结果中的模型名。
+先修改 `configs/models/*.yaml` 中的权重路径。`base.yaml` 加载基础权重，`finetuned.yaml` 加载MJCF-Full 的 RGB-D → 静态 MJCF 语言侧 LoRA（Qwen3-VL-4B-Instruct，Pilot 训练集 24,240 个视角，190 次参数更新），`merged.example.yaml` 加载已合并的权重。用 `CUDA_VISIBLE_DEVICES` 选择评测用的 GPU，`--adapter` 和 `--name` 可以覆盖 LoRA 路径和结果中的模型名。
 
 QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.jsonl`。
 
@@ -64,14 +64,42 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
 
 ```json
 {
-  "model": "qwen3-vl-4b-base",
+  "model": "MJCF-Full-190",
   "model_config": { "...": "..." },
   "limit": null,
+  "experiment": {
+    "training": {
+      "samples": 24240, "seed": 42, "learning_rate": 0.0001,
+      "gpus": 8, "batch_per_device": 1, "gradient_accumulation": 16, "effective_batch_size": 128
+    }
+  },
   "benchmarks": {
     "quantiphy": { "protocol": "...", "n": 158, "metrics": [...], "official": {...} },
     "intphys2": { "protocol": "...", "n": 1012, "metrics": [...], "selected_trials": {...} }
   }
 }
+```
+
+### PhysSpec 训练参数
+
+使用 `--adapter` 或模型 YAML 的 `adapter_path` 加载 LoRA 时，程序从权重目录的父目录读取以下训练记录。目录名可以自定。没有训练记录或未指定 LoRA 时，评测照常进行，结果默认省略训练信息。
+
+| 训练目录中的文件 | 用途 |
+|---|---|
+| `args.json` | 读取训练时的进程数（每卡一个进程）、单卡批量、梯度累积步数、学习率和随机种子。前三项相乘得到有效批量。 |
+| SFT 的 `config.json`、`data/train.jsonl` | 配置摘要提供学习率和有效批量。训练清单的记录数为训练样本数。 |
+| CE / DPO 的 `settings.json` | `observations` 为本阶段的训练样本数，每个偏好对计一条。`swift` 提供本次训练的参数，若与 `args.json` 重复，以后者为准。 |
+
+训练样本数表示本阶段训练集的大小。程序默认省略优化步数。导入看板前可在结果 JSON 中手动填写 `experiment.training.steps`，续评和导出都会保留已填写的值。
+
+若旧结果缺少训练信息，可用相同的 checkpoint、基准和输出路径重跑原评测命令。已完成的基准不会重复推理。
+
+## 导入评测看板
+
+[PhysSpec · VLM 评测看板](https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site) 由 GPT Sites 独立维护。直接导入全量评测的 JSON 即可同时导入成绩和训练参数。也可以运行 [scripts/print_result.py](scripts/print_result.py)，将输出的整行 JSON 粘贴到看板中。
+
+```bash
+python3 scripts/print_result.py outputs/mjcf-full-190.json
 ```
 
 ## 扩展与验证
