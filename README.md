@@ -1,6 +1,6 @@
 # VLM physical understanding evaluation
 
-独立的科研评测项目：指定一个模型配置（ckpt 与对应适配器），单流程依次评测六个物理理解 benchmark 和两个通用能力 benchmark，按各 benchmark 约定计算官方指标，写入单个结果 JSON 文件。
+项目只保留[全量评测](configs/full.yaml)。八个基准按四类能力展示，各自使用完整评测集和官方指标。一次运行加载一个模型，结果按基准写入同一个 JSON 文件。
 
 评测数据、提示词、抽帧和评分属于 benchmark；权重加载、chat template、张量处理和生成属于 model adapter。第一版提供 Qwen3-VL 的 base、PEFT LoRA 和 merged checkpoint 加载，新增其他 VLM 只需按约定实现一个模型适配器。
 
@@ -45,16 +45,16 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
 
 ## 覆盖范围
 
-| Benchmark | 正式数据 | 主要输出 |
-|---|---:|---|
-| QuantiPhy-val | 158 QA / 24 videos | 四类 S2/D2/S3/D3 MRA、宏平均、背景/对象分组、invalid |
-| IntPhys 2 Main | 1,012 videos / 253 scenes | 六次试验的 accuracy/invalid、逐指标最优 trial、物理属性/难度/相机分组 |
-| ERQA | 400 QA | overall、question type、单图/多图 accuracy |
-| PAI-Bench-U | 1,214 QA | overall、category、subcategory accuracy；随机解析回退计数 |
-| MindCube full | 21,154 QA | overall、Among/Around/Rotation accuracy；未解析计数 |
-| MMMU validation | 900 QA / 30 subjects | overall、六学科领域、30 subject、题型 accuracy |
-| MME | 2,374 QA / 14 tasks | task acc/acc+、Perception/Cognition score |
-| LingoQA evaluation | 500 QA / 100 scenarios | 官方 Lingo-Judge accuracy |
+| 能力 | 基准 | 全量规模 | 主要输出 |
+|---|---|---:|---|
+| 3D 场景感知 | MindCube full | 21,154 题 | 总体和 Among、Around、Rotation 准确率，未解析数 |
+| 3D 场景感知 | ERQA | 400 题 | 总体、分题型、单图和多图准确率 |
+| 运动与物理量理解 | QuantiPhy validation | 158 题 / 24 段视频 | S2、D2、S3、D3 四类 MRA 及宏平均，背景和对象分组，无效答案比例 |
+| 物理规律与事件推理 | IntPhys 2 Main | 1,012 段视频 / 253 个场景 | 六次试验的准确率和无效率，各指标最优试验，按属性、难度、相机分组 |
+| 物理规律与事件推理 | PAI-Bench-U | 1,214 题 | 总体、类别和子类别准确率，随机回退数 |
+| 物理规律与事件推理 | LingoQA evaluation | 500 题 / 100 个场景 | Lingo-Judge 准确率 |
+| 通用能力 | MMMU validation | 900 题 / 30 个学科 | 总体、六个领域、30 个学科和各题型准确率 |
+| 通用能力 | MME | 2,374 题 / 14 项任务 | 各任务 acc、acc+，感知和认知两项得分 |
 
 所有指标保留原单位和分母，不合并成一个“物理能力总分”。详细协议、固定版本与数据目录见 [docs/protocols.md](docs/protocols.md)，完整结构说明见 [docs/project-guide.html](docs/project-guide.html)。
 
@@ -107,7 +107,6 @@ python3 scripts/print_result.py outputs/mjcf-full-190.json
 [接口约定](docs/adapter-contract.md) 描述模型适配器与 benchmark 接口。接入新模型只需实现 `Model(config)`、`generate(messages, generation) -> str`、`close()`，在模型 YAML 中用 `adapter: package.module:Model` 指定即可；新增 benchmark 在 `benchmarks/<name>.py` 实现 `prepare/predict/score` 并加入套件配置。
 
 ```bash
-# 仅在 Delta 执行。
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

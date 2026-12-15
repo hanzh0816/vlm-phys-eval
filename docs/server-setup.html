@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vlm-phys-eval · 单机环境配置与数据下载</title>
+<style>
+:root{--ink:#182c40;--note:#506479;--paper:#fff;--line:#d8e1e7;--bg:#f4f7f8;--link:#006b68;--tint:#e8f5f2}
+*{box-sizing:border-box}
+html{scroll-padding-top:24px}
+body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.75 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{width:min(1050px,94%);margin:28px auto 60px}
+header,section{padding:clamp(18px,3.6vw,42px);border-radius:14px;margin:18px 0;background:var(--paper);border:1px solid var(--line)}
+header{background:#112f42;color:white;border:0}
+header p{color:#e2edf0;margin:12px 0 22px}
+h1,h2,h3{line-height:1.4;margin:0 0 .6em;letter-spacing:-.02em}
+h1{font-size:clamp(26px,4.1vw,40px);margin:13px 0 0}
+h2{font-size:clamp(22px,2.5vw,28px)}
+h3{font-size:19px;margin:24px 0 8px}
+p,ul,ol,pre,dl{margin:9px 0 14px}
+small,footer,.note{color:var(--note);font-size:14px}
+header small{color:#92e0d0;letter-spacing:.08em;font-weight:650}
+nav{display:flex;gap:8px;flex-wrap:wrap}
+nav a{display:block;color:white;background:#244659;padding:5px 12px;text-decoration:none;border-radius:6px;font-size:14px}
+nav a:hover{background:#345d71;color:white}
+a{color:var(--link);text-underline-offset:3px}
+a:hover{color:#10398a}
+:focus-visible{outline:3px solid #e09c35;outline-offset:3px}
+strong{font-weight:650}
+li+li{margin-top:6px}
+ul,ol{padding-left:1.5em}
+code,pre{font-family:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;overflow-wrap:anywhere}
+code{font-size:.9em;color:#173e56;background:#edf2f5;border-radius:4px;padding:2px 4px}
+pre{white-space:pre-wrap;color:#e9f2f6;background:#193649;border-radius:8px;padding:14px 18px;line-height:1.65;font-size:14px;tab-size:2}
+aside{border-left:4px solid #13907e;padding:12px 16px;background:var(--tint);margin:14px 0;border-radius:0 7px 7px 0}
+aside code{background:#fff9}
+.num{color:var(--link);font:650 .8em ui-monospace,monospace;margin-right:14px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px;text-align:left;font-variant-numeric:tabular-nums}
+th,td{padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+thead{color:var(--note);background:#f0f4f6;font-size:14px}
+tbody tr:hover{background:#f7fbfb}
+tbody th{font-weight:600;white-space:nowrap}
+.qty{text-align:right;white-space:nowrap}
+article{border-top:1px solid var(--line);padding:20px 0 12px}
+article:last-child{padding-bottom:0}
+article:target{border-top-color:#108a78}
+article h3{margin:0;display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;font-size:21px}
+article h3 span{font-size:14px;color:var(--note);font-weight:450;letter-spacing:0}
+dl{display:grid;grid-template-columns:6em 1fr;gap:8px 14px;font-size:15px}
+dt{font-weight:600;color:var(--note)}
+dd{margin:0;min-width:0}
+details{border:1px solid var(--line);border-radius:7px;padding:9px 14px;margin:14px 0 8px}
+summary{font-size:14px;color:var(--link);cursor:pointer;font-weight:600}
+details>*:last-child,section>*:last-child,article>*:last-child{margin-bottom:0}
+footer{padding:0 8px}
+.back{float:right;font-size:14px;font-weight:500;line-height:2.4}
+@media(max-width:700px){main{width:96%;margin-top:0}body{font-size:15px}dl{grid-template-columns:1fr;gap:3px}dd{margin-bottom:8px}th,td{padding:8px}pre{padding:10px;font-size:13px}nav a{padding:4px 8px}.back{display:none}}
+@media print{body{font-size:11pt;background:#fff}main{width:100%;margin:0}header,section{padding:0;border:0;color:#111}header small,header p,pre{color:#111}nav,.back{display:none}pre{background:#f5f5f5;border:1px solid #ddd}article,pre,tr,aside{break-inside:avoid}h2,h3{break-after:avoid}.scroll{overflow:visible}th,td{padding:4pt;font-size:9pt}}
+</style>
+</head>
+<body>
+<main id="top">
+<header>
+<small>PHYSSPEC　/　vlm-phys-eval　·　2026-12-15</small>
+<h1>单机环境配置与数据下载</h1>
+<p>在本机安装评测环境，下载模型和所需的基准数据。八项基准共 27,712 条样本，可以逐项准备和评测。</p>
+<nav aria-label="文档目录"><a href="#env">01　环境安装</a><a href="#model">02　模型权重</a><a href="#downloads">03　数据下载</a><a href="#local">04　本地清单</a><a href="#run">05　运行评测</a></nav>
+</header>
+<section id="env">
+<h2><span class="num">01</span>安装本机环境</h2>
+<p>以下示例使用 Linux、NVIDIA GPU 和 Python 3.11。将项目放在 <code>~/code/vlm-phys-eval/</code>。以下命令都在包含 <code>pyproject.toml</code>、<code>src/</code> 和 <code>configs/</code> 的项目根目录执行。</p>
+<pre>cd ~/code/vlm-phys-eval
+python3.11 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install --upgrade pip</pre>
+<p>根据本机显卡驱动，在 <a href="https://pytorch.org/get-started/previous-versions/">PyTorch 安装表</a>中选择对应的 PyTorch 和 torchvision 安装命令。以下第一行适用于支持 CUDA 13.0 的环境。使用其他 CUDA 版本时，替换第一行即可。</p>
+<pre>python3 -m pip install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+python3 -m pip install -e .</pre>
+<p>第二条命令安装评测工具及模型推理、数据准备、评分和测试所需的依赖。重新打开终端后，在项目根目录执行 <code>source .venv/bin/activate</code>。</p>
+<h3>目录约定</h3>
+<pre>~/code/vlm-phys-eval/
+├── configs/     # 评测、基准和模型配置
+├── data/        # 原始数据、解压文件和各项评测清单
+├── outputs/     # 评测结果
+└── src/         # 项目源码
+
+~/models/
+└── Qwen3-VL-4B-Instruct/</pre>
+<p>默认保留 <code>configs/full.yaml</code> 中的 <code>data_root: ../data</code>，该路径相对于 <code>configs/</code> 解析。下文的 <code>data/</code> 均指项目下的数据目录。若使用本机其他磁盘，在下载前将 <code>data_root</code> 改为实际绝对路径，并将下文各项路径中的 <code>data/</code> 换为同一个目录。</p>
+</section>
+<section id="model">
+<h2><a class="back" href="#top">目录 ↑</a><span class="num">02</span>下载并配置模型</h2>
+<p>在 <a href="https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/tree/main">Qwen3-VL-4B-Instruct 文件页</a>下载完整模型，将权重分片、权重索引、配置、分词器、对话模板及图像和视频预处理文件放进 <code>~/models/Qwen3-VL-4B-Instruct/</code>。目录下应能直接看到 <code>config.json</code> 和 <code>model.safetensors.index.json</code>。</p>
+<details><summary>使用 Hugging Face CLI 下载基础模型</summary>
+<pre>hf download Qwen/Qwen3-VL-4B-Instruct --local-dir ~/models/Qwen3-VL-4B-Instruct</pre>
+</details>
+<p>在 <code>configs/models/base.yaml</code> 中填写本机的 <code>model_path</code>。以下示例评测基础模型。</p>
+<pre>name: qwen3-vl-4b-base
+adapter: qwen3_vl
+model_path: ~/models/Qwen3-VL-4B-Instruct
+adapter_path: null
+dtype: bfloat16
+device_map: auto
+attn_implementation: sdpa</pre>
+<p>评测 LoRA 时，另将同一检查点的 <code>adapter_config.json</code> 和 <code>adapter_model.safetensors</code> 放在本机同一目录中，运行时通过 <code>--adapter</code> 指定。只有 <a href="#lingoqa">LingoQA</a> 需要单独下载裁判模型。</p>
+</section>
+<section id="downloads">
+<h2><a class="back" href="#top">目录 ↑</a><span class="num">03</span>逐项下载原始数据</h2>
+<p>点击基准名称查看下载链接、文件名和解压位置。可以在浏览器中手动下载，文件较多的基准也提供了可展开的单项 <a href="https://huggingface.co/docs/huggingface_hub/guides/cli">Hugging Face CLI</a> 下载命令。</p>
+<div class="scroll">
+<table>
+<thead><tr><th>基准</th><th class="qty">样本数</th><th>需要下载的内容</th><th>本机存放位置</th></tr></thead>
+<tbody>
+<tr><th><a href="#quantiphy">QuantiPhy-val</a></th><td class="qty">158</td><td>验证集 CSV 和视频</td><td><code>data/quantiphy-uniform16/source/</code></td></tr>
+<tr><th><a href="#intphys2">IntPhys 2</a></th><td class="qty">1,012</td><td>整个 Main 目录</td><td><code>data/intphys2/raw/Main/</code></td></tr>
+<tr><th><a href="#erqa">ERQA</a></th><td class="qty">400</td><td>erqa.tfrecord</td><td><code>data/erqa/raw/</code></td></tr>
+<tr><th><a href="#paibench_u">PAI-Bench-U</a></th><td class="qty">1,214</td><td>测试集 Parquet 和视频</td><td><code>data/paibench_u/source/</code></td></tr>
+<tr><th><a href="#mindcube">MindCube</a></th><td class="qty">21,154</td><td>data.zip</td><td><code>data/mindcube/source/</code></td></tr>
+<tr><th><a href="#mmmu">MMMU</a></th><td class="qty">900</td><td>30 个学科的验证集</td><td><code>data/mmmu/source/</code></td></tr>
+<tr><th><a href="#mme">MME</a></th><td class="qty">2,374</td><td>原版压缩包</td><td><code>data/mme/source/</code></td></tr>
+<tr><th><a href="#lingoqa">LingoQA</a></th><td class="qty">500</td><td>评测集和 Lingo-Judge</td><td><code>data/lingoqa/raw/</code><br><code>data/lingoqa/judge/</code></td></tr>
+</tbody>
+</table>
+</div>
+<aside>下载和解压完成后，按每项的“本机配置”修改对应 YAML，再按<a href="#local">第 4 节</a>生成评测清单。将 <code>source_dir</code> 或 <code>tfrecord</code> 写在 YAML 顶层。LingoQA 还要在已有的 <code>judge</code> 下设置 <code>path</code>。保留配置中的其他字段。</aside>
+<article id="quantiphy">
+<h3>QuantiPhy-val <span>24 段视频 · 158 题</span></h3>
+<p>使用完整的 <strong>QuantiPhy-validation</strong>。本机目录名 <code>quantiphy-uniform16</code> 表示每段视频等距抽取最多 16 帧，保留首尾帧。评测时使用 <code>--bench quantiphy</code>。</p>
+<dl>
+<dt>下载</dt><dd>打开 <a href="https://huggingface.co/datasets/PaulineLi/QuantiPhy-validation/tree/main">QuantiPhy-validation 文件页</a>，下载 <code>validation_dataset.csv</code> 和整个 <code>validation_videos/</code> 文件夹。</dd>
+<dt>放置位置</dt><dd><code>data/quantiphy-uniform16/source/validation_dataset.csv</code><br><code>data/quantiphy-uniform16/source/validation_videos/*.mp4</code></dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/quantiphy.yaml</code><pre>source_dir: data/quantiphy-uniform16/source</pre></dd>
+<dt>本机生成</dt><dd><code>data/quantiphy-uniform16/samples.jsonl</code> 和同级的 <code>frames/</code>。模型按时间顺序接收抽取的 JPEG 图片。</dd>
+</dl>
+<details><summary>单独下载 QuantiPhy 的原始文件</summary>
+<pre>hf download PaulineLi/QuantiPhy-validation --repo-type dataset \
+  --revision 2d56ff31c22c12bf377b2c2092ff229d291fd830 \
+  --include "validation_dataset.csv" --include "validation_videos/*" \
+  --local-dir data/quantiphy-uniform16/source</pre>
+</details>
+</article>
+<article id="intphys2">
+<h3>IntPhys 2 <span>Main · 253 个场景 · 1,012 段视频</span></h3>
+<dl>
+<dt>下载</dt><dd>打开 <a href="https://huggingface.co/datasets/facebook/IntPhys2/tree/a077a2f94e25889016fc6e5983cf21e2ddc25fb2/Main">IntPhys2 的 Main 目录</a>，下载 <code>metadata.csv</code> 和完整的 <code>Videos/</code>，保留大写字母。</dd>
+<dt>放置位置</dt><dd><code>data/intphys2/raw/Main/metadata.csv</code><br><code>data/intphys2/raw/Main/Videos/*.mp4</code></dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/intphys2.yaml</code><pre>source_dir: data/intphys2/raw</pre></dd>
+<dt>本机生成</dt><dd><code>data/intphys2/samples.jsonl</code>。清单直接引用 <code>Main/Videos/</code> 下的视频，评测时按 1 FPS 抽帧。</dd>
+</dl>
+<details><summary>单独下载 IntPhys 2 的 Main 目录</summary>
+<pre>hf download facebook/IntPhys2 --repo-type dataset \
+  --revision a077a2f94e25889016fc6e5983cf21e2ddc25fb2 \
+  --include "Main/*" --local-dir data/intphys2/raw</pre>
+</details>
+</article>
+<article id="erqa">
+<h3>ERQA <span>400 题 · 630 张图片</span></h3>
+<dl>
+<dt>下载</dt><dd>在 <a href="https://github.com/embodiedreasoning/ERQA/blob/5bba488252c5b345a43335bfb9239b6bf12bd91c/data/erqa.tfrecord">ERQA 文件页</a>点击 Download raw file，或<a href="https://raw.githubusercontent.com/embodiedreasoning/ERQA/5bba488252c5b345a43335bfb9239b6bf12bd91c/data/erqa.tfrecord">直接下载 erqa.tfrecord</a>。原文件内含题目和图片，无需解压。</dd>
+<dt>放置位置</dt><dd><code>data/erqa/raw/erqa.tfrecord</code></dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/erqa.yaml</code><pre>tfrecord: data/erqa/raw/erqa.tfrecord</pre></dd>
+<dt>本机生成</dt><dd><code>data/erqa/samples.jsonl</code> 和 <code>data/erqa/images/</code>。程序从 TFRecord 导出 PNG，并保留原题中图文交错的顺序。</dd>
+</dl>
+</article>
+<article id="paibench_u">
+<h3>PAI-Bench-U <span>test · 1,214 题 · 1,027 段不同的视频</span></h3>
+<dl>
+<dt>下载</dt><dd>打开 <a href="https://huggingface.co/datasets/shi-labs/physical-ai-bench-understanding/tree/main">physical-ai-bench-understanding</a>，下载 <code>data/</code> 中的 <code>test-*.parquet</code> 和整个 <code>videos/</code>。视频按来源分在多个子目录中，保留原目录结构。</dd>
+<dt>放置位置</dt><dd><code>data/paibench_u/source/data/test-00000-of-00001.parquet</code><br><code>data/paibench_u/source/videos/</code></dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/paibench_u.yaml</code><pre>source_dir: data/paibench_u/source</pre></dd>
+<dt>本机生成</dt><dd><code>data/paibench_u/samples.jsonl</code>。清单直接引用 <code>videos/</code> 中的 MP4，评测时每题最多使用 32 帧。</dd>
+</dl>
+<details><summary>单独下载 PAI-Bench-U 的题目和视频</summary>
+<pre>hf download shi-labs/physical-ai-bench-understanding --repo-type dataset \
+  --revision 28f4a96d0637b7ddc0eb322227b1d39067012b26 \
+  --include "data/test-*.parquet" --include "videos/**" \
+  --local-dir data/paibench_u/source</pre>
+</details>
+</article>
+<article id="mindcube">
+<h3>MindCube <span>full · 21,154 题</span></h3>
+<dl>
+<dt>下载</dt><dd>从 <a href="https://huggingface.co/datasets/MLL-Lab/MindCube/tree/9c941b46a6bd65b6914669ef7a579948fc9c8467">MindCube 文件页</a>下载 <a href="https://huggingface.co/datasets/MLL-Lab/MindCube/resolve/9c941b46a6bd65b6914669ef7a579948fc9c8467/data.zip?download=true">data.zip</a>，在 <code>data/mindcube/source/</code> 下解压。压缩包已经包含一层 <code>data/</code>。</dd>
+<dt>解压后</dt><dd><code>data/mindcube/source/data/raw/MindCube.jsonl</code><br><code>data/mindcube/source/data/other_all_image/</code></dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/mindcube.yaml</code><pre>source_dir: data/mindcube/source/data</pre></dd>
+<dt>本机生成</dt><dd><code>data/mindcube/samples.jsonl</code>。转换使用完整题集 <code>raw/MindCube.jsonl</code>，评测读取 <code>other_all_image/</code> 中的多视角图片。</dd>
+</dl>
+</article>
+<article id="mmmu">
+<h3>MMMU <span>validation · 30 个学科 · 900 题</span></h3>
+<dl>
+<dt>下载</dt><dd>在 <a href="https://huggingface.co/datasets/MMMU/MMMU/tree/main">MMMU 文件页</a>进入各学科目录，只下载 <code>validation-*.parquet</code>。例如 <a href="https://huggingface.co/datasets/MMMU/MMMU/tree/main/Accounting">Accounting</a>。不同学科的文件名相同，必须保留学科目录。</dd>
+<dt>放置位置</dt><dd><code>data/mmmu/source/Accounting/validation-00000-of-00001.parquet</code><br><code>data/mmmu/source/Physics/validation-00000-of-00001.parquet</code><br>其余 28 个学科按相同方式保存。</dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/mmmu.yaml</code><pre>source_dir: data/mmmu/source</pre></dd>
+<dt>本机生成</dt><dd><code>data/mmmu/samples.jsonl</code> 和 <code>data/mmmu/images/</code>。程序从 Parquet 导出 PNG，并按原题中图片占位符的顺序组织输入。</dd>
+</dl>
+<details><summary>只下载 30 个学科的验证集</summary>
+<pre>hf download MMMU/MMMU --repo-type dataset \
+  --revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf \
+  --include "*/validation-*.parquet" --local-dir data/mmmu/source</pre>
+</details>
+</article>
+<article id="mme">
+<h3>MME <span>14 项任务 · 1,187 张图片 · 2,374 题</span></h3>
+<dl>
+<dt>下载</dt><dd>从 <a href="https://huggingface.co/datasets/darkyarding/MME/tree/7056f44dac19de35e510b62d734bb2f7a6f64739">MME 文件页</a>下载 <a href="https://huggingface.co/datasets/darkyarding/MME/resolve/7056f44dac19de35e510b62d734bb2f7a6f64739/MME_Benchmark_release_version.zip?download=true">MME_Benchmark_release_version.zip</a>。项目使用原版压缩包，在 <code>data/mme/source/</code> 下解压。</dd>
+<dt>解压后</dt><dd><code>data/mme/source/MME_Benchmark_release_version/MME_Benchmark/</code><br>此目录下直接包含 <code>existence/</code>、<code>count/</code>、<code>OCR/</code> 等 14 个任务目录，保留各自的图片和 TXT 文件。</dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/mme.yaml</code><pre>source_dir: data/mme/source/MME_Benchmark_release_version/MME_Benchmark</pre></dd>
+<dt>本机生成</dt><dd><code>data/mme/samples.jsonl</code>。清单引用各任务目录中的图片，每张图对应两道题。</dd>
+</dl>
+</article>
+<article id="lingoqa">
+<h3>LingoQA <span>evaluation · 100 个场景 · 500 题</span></h3>
+<dl>
+<dt>下载数据</dt><dd>打开 <a href="https://drive.google.com/drive/folders/1oA7W8-Ej_uJEuUxZIjPP5K8hQGGzYsPq">Google Drive 的 evaluation 目录</a>，分别下载 <a href="https://drive.google.com/file/d/1I8u6uYysQUstoVYZapyRQkXmOwr-AG3d/view">val.parquet</a> 和 <a href="https://drive.google.com/file/d/1U5tBTZjw0rH9ID1JuuWsOmIp2HNvQvQo/view">images.zip</a>。也可从<a href="https://github.com/wayveai/LingoQA#download-data-and-annotations">官方仓库</a>进入 Evaluation。无需下载训练集。</dd>
+<dt>放置位置</dt><dd>两个文件放在 <code>data/lingoqa/raw/</code>，在该目录直接解压 <code>images.zip</code>。压缩包内已有 <code>images/val/</code>。</dd>
+<dt>解压后</dt><dd><code>data/lingoqa/raw/val.parquet</code><br><code>data/lingoqa/raw/images/val/&lt;场景 ID&gt;/</code>，每个场景有 5 张图。</dd>
+<dt>裁判模型</dt><dd>从 <a href="https://huggingface.co/wayveai/Lingo-Judge/tree/a1a6e2194fd1aedaba02bde82316a6b73753d1d5">Lingo-Judge 文件页</a>下载全部模型与分词器文件。<code>config.json</code>、<code>pytorch_model.bin</code>、<code>spm.model</code>、<code>tokenizer.json</code> 等文件直接放在 <code>data/lingoqa/judge/</code> 下。在下方配置中同时指定数据目录和裁判模型目录，可避免转换时再次下载数据和裁判权重。</dd>
+<dt>本机配置</dt><dd><code>configs/benchmarks/lingoqa.yaml</code><pre>source_dir: data/lingoqa/raw
+judge:
+  path: data/lingoqa/judge
+  device: cuda:0</pre></dd>
+<dt>本机生成</dt><dd><code>data/lingoqa/samples.jsonl</code>。同一道题的两条参考答案合并到一条记录中。评测直接读取解压后的图片，并在生成完成后加载本机的 Lingo-Judge。</dd>
+</dl>
+<details><summary>单独下载 Lingo-Judge 权重</summary>
+<pre>hf download wayveai/Lingo-Judge \
+  --revision a1a6e2194fd1aedaba02bde82316a6b73753d1d5 \
+  --local-dir data/lingoqa/judge</pre>
+</details>
+</article>
+</section>
+<section id="local">
+<h2><a class="back" href="#top">目录 ↑</a><span class="num">04</span>在本机生成评测清单</h2>
+<p>发布方提供的是原始标注和媒体。项目用 <code>samples.jsonl</code> 保存每道题的输入、答案和评分信息。<strong>下载和解压后还需要做一次本地转换。</strong> 修改 YAML 只会指定文件位置，运行 <code>vlm-phys-eval</code> 也不会自动生成清单。</p>
+<p>当前仓库只提供各基准的 Python 转换接口，没有独立的清单生成命令。每项基准都可以单独转换，使用以下设置。</p>
+<ol>
+<li>在项目根目录，用 <code>vlm_phys_eval.config</code> 的 <code>load_suite</code> 读取 <code>configs/full.yaml</code>，从 <code>benchmarks</code> 列表中按 <code>name</code> 选出目标基准的配置。</li>
+<li>调用 <code>src/vlm_phys_eval/benchmarks/&lt;name&gt;.py</code> 中已有的 <code>prepare</code> 函数。<code>config</code> 参数使用上一步选出的完整配置，<code>destination</code> 参数使用其中的 <code>data_dir</code>，即写入清单的目录。</li>
+<li>转换完成后保留清单及其引用的图片或视频。清单记录本机绝对路径。更改媒体存放位置后，需要按新路径重新生成对应的清单。</li>
+</ol>
+<aside>以 QuantiPhy-val 为例，<code>name</code> 是 <code>quantiphy</code>。原始视频和 CSV 位于 <code>data/quantiphy-uniform16/source/</code>。转换程序将 <code>frames/</code> 和 <code>samples.jsonl</code> 写在上一级目录 <code>data/quantiphy-uniform16/</code>。</aside>
+</section>
+<section id="run">
+<h2><a class="back" href="#top">目录 ↑</a><span class="num">05</span>运行评测</h2>
+<p>在项目根目录激活 <code>.venv</code>，用 <code>--bench</code> 选择已经生成清单的基准。命令中的 <code>CUDA_VISIBLE_DEVICES=0</code> 表示使用本机的 0 号 GPU。</p>
+<h3>只评测 QuantiPhy-val 和 ERQA</h3>
+<pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
+  --model configs/models/base.yaml --name Base \
+  --bench quantiphy --bench erqa \
+  --output outputs/base/results.json</pre>
+<h3>评测全部八项</h3>
+<p>省略 <code>--bench</code> 时默认读取 <code>configs/full.yaml</code>。如果已按上一条命令完成两项，在同一配置下继续运行会跳过已完成的基准。</p>
+<pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
+  --model configs/models/base.yaml --name Base \
+  --output outputs/base/results.json</pre>
+<h3>评测带 LoRA 的模型</h3>
+<p>把 <code>--adapter</code> 后的示例路径换成本机的 LoRA 权重目录，目录名可以自定。</p>
+<pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
+  --model configs/models/base.yaml \
+  --adapter ~/models/my-lora/checkpoint-190 --name my-lora-190 \
+  --output outputs/my-lora-190/results.json</pre>
+<p>只复制权重也能评测。如需自动读取训练参数，请在本例的 <code>~/models/my-lora/</code> 下保留训练时的 <code>args.json</code>。SFT 还可保留 <code>config.json</code> 和 <code>data/train.jsonl</code>，CE 或 DPO 可保留 <code>settings.json</code>。优化步数可在导入看板前手动填入结果 JSON 的 <code>experiment.training.steps</code>。</p>
+<p>每个 checkpoint 和每套评测配置使用独立的输出文件。程序按基准名跳过已完成项。结果文件保留各项汇总指标，不保存逐题预测。</p>
+</section>
+<footer>vlm-phys-eval · 本机配置依据为 pyproject.toml、configs/ 和 src/vlm_phys_eval/。本文可独立保存，下载链接指向各项数据及模型的公开发布页。</footer>
+</main>
+</body>
+</html>

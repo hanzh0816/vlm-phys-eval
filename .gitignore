@@ -5,6 +5,5 @@ __pycache__/
 build/
 dist/
 data/
-docs/
 outputs/
 .env

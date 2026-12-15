@@ -2,11 +2,11 @@ data_root: ../data
 output_root: ../outputs
 score_seed: 0
 benchmarks:
-  - benchmarks/quantiphy.yaml
-  - benchmarks/intphys2.yaml
-  - benchmarks/erqa.yaml
-  - benchmarks/paibench_u.yaml
-  - benchmarks/mindcube.yaml
-  - benchmarks/mmmu.yaml
-  - benchmarks/mme.yaml
-  - benchmarks/lingoqa.yaml
+  - benchmarks/quantiphy.yaml    # 运动与物理量理解
+  - benchmarks/intphys2.yaml     # 物理规律与事件推理
+  - benchmarks/erqa.yaml         # 3D 场景感知
+  - benchmarks/paibench_u.yaml   # 物理规律与事件推理
+  - benchmarks/mindcube.yaml     # 3D 场景感知
+  - benchmarks/mmmu.yaml         # 通用能力
+  - benchmarks/mme.yaml          # 通用能力
+  - benchmarks/lingoqa.yaml      # 物理规律与事件推理
