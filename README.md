@@ -39,7 +39,9 @@ CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
 
 QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.jsonl`。
 
-使用 `--bench quantiphy --bench mme` 可只评测部分 benchmark，按参数顺序运行；名称拼写错误会立即报错。每完成一个 benchmark 会立即将指标写入 `--output` 指向的结果 JSON；若中途中断，用相同 `--output` 重跑会自动跳过已记录完成的 benchmark。需要 GPU 评分的 LingoQA 会在 VLM 释放显存后自动完成打分并写入同一结果文件。
+使用 `--bench quantiphy --bench mme` 可以只跑 QuantiPhy 和 MME，每项仍覆盖完整评测集。`--limit` 只用于调试，结果单独保存，不导入看板。若更改了 `--limit` 或切换到全量评测，请另选 `--output` 文件。
+
+每完成一项，程序就把指标写入结果文件。中断后用相同的模型和输出路径重跑，程序会跳过已完成的项目。评测不同的 checkpoint 时，请分别指定输出文件。LingoQA 在 VLM 释放显存后调用 Lingo-Judge 评分。
 
 ## 覆盖范围
 

@@ -19,6 +19,8 @@ def evaluate(suite, model_config, output_path=None, limit=None):
     output = Path(output_path or Path(suite["output_root"]) / f"{model_config['name']}.json").resolve()
     if output.exists():
         results = json.loads(output.read_text(encoding="utf-8"))
+        if results.get("limit") != limit or results.get("experiment", {}).get("split", "full") != "full":
+            raise ValueError("Incompatible evaluation split or --limit. Use a different --output file.")
     else:
         results = {"model": model_config["name"], "model_config": model_config, "limit": limit, "benchmarks": {}}
 

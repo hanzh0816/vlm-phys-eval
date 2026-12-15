@@ -27,6 +27,19 @@ class FakeModel:
 
 
 class RunnerTests(unittest.TestCase):
+    def test_resume_cannot_mix_smoke_or_subset_results_with_full_evaluation(self):
+        with tempfile.TemporaryDirectory() as path:
+            output = Path(path) / "results.json"
+            for previous, limit in [
+                ({"limit": 2}, None),
+                ({"limit": None}, 2),
+                ({"experiment": {"split": "subset"}}, None),
+            ]:
+                with self.subTest(previous=previous, limit=limit):
+                    output.write_text(json.dumps({**previous, "benchmarks": {}}))
+                    with self.assertRaisesRegex(ValueError, "--output"):
+                        evaluate({"benchmarks": []}, {"name": "fake"}, output, limit)
+
     def test_evaluate_fails_fast_when_prepared_data_missing_without_loading_model(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
