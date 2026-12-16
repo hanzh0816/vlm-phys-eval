@@ -15,7 +15,9 @@ source .venv/bin/activate
 python3 -m pip install -e .
 ```
 
-评测默认所有选中的 benchmark 数据已经准备好（存在 `data/<bench>/samples.jsonl`），缺失时在加载模型前直接报错。
+在评测机器上准备模型和数据。`configs/models/base.yaml` 和 `configs/models/finetuned.yaml` 默认从 `~/models/Qwen3-VL-4B-Instruct/` 加载基础模型。后者还从 `~/models/MJCF-Full/checkpoint-190/` 加载 LoRA。`~` 代表当前用户的主目录。若权重放在其他位置，修改所用 YAML 中的 `model_path` 和 `adapter_path`，或用 `--adapter` 指定 LoRA 目录。
+
+评测前需要准备好所选基准的 `data/<bench>/samples.jsonl`。具体步骤见[安装与数据准备](docs/server-setup.html)。
 
 ```bash
 # 小样本检查，每个 benchmark 前 2 个问题
@@ -31,17 +33,17 @@ CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
 # 直接在基础配置上挂载任意 LoRA checkpoint
 CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml \
-  --adapter /path/to/run/checkpoint-190 --name MJCF-Full-190 \
+  --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-190 \
   --output outputs/mjcf-full-190.json
 ```
 
-先修改 `configs/models/*.yaml` 中的权重路径。`base.yaml` 加载基础权重，`finetuned.yaml` 加载MJCF-Full 的 RGB-D → 静态 MJCF 语言侧 LoRA（Qwen3-VL-4B-Instruct，Pilot 训练集 24,240 个视角，190 次参数更新），`merged.example.yaml` 加载已合并的权重。用 `CUDA_VISIBLE_DEVICES` 选择评测用的 GPU，`--adapter` 和 `--name` 可以覆盖 LoRA 路径和结果中的模型名。
+MJCF-Full 使用 Pilot 训练集的 24,240 个视角，经过 190 次参数更新，学习根据 RGB-D 图像生成静态 MJCF。评测已合并的权重时，参考 `configs/models/merged.example.yaml`。用 `CUDA_VISIBLE_DEVICES` 选择 GPU，`--name` 指定结果中的模型名。
 
 QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.jsonl`。
 
 使用 `--bench quantiphy --bench mme` 可以只跑 QuantiPhy 和 MME，每项仍覆盖完整评测集。`--limit` 只用于调试，结果单独保存，不导入看板。若更改了 `--limit` 或切换到全量评测，请另选 `--output` 文件。
 
-每完成一项，程序就把指标写入结果文件。中断后用相同的模型和输出路径重跑，程序会跳过已完成的项目。评测不同的 checkpoint 时，请分别指定输出文件。LingoQA 在 VLM 释放显存后调用 Lingo-Judge 评分。
+每完成一项，程序就把指标写入结果文件。中断后用相同的模型和输出路径重跑，程序会跳过已完成的项目。更换检查点或迁移到其他机器后，如果 LoRA 的绝对路径发生变化，请用 `--output` 指定新的结果文件。LingoQA 在 VLM 释放显存后调用 Lingo-Judge 评分。
 
 ## 覆盖范围
 

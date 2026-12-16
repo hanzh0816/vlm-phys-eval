@@ -86,7 +86,8 @@ python3 -m pip install -e .</pre>
 └── src/         # 项目源码
 
 ~/models/
-└── Qwen3-VL-4B-Instruct/</pre>
+├── Qwen3-VL-4B-Instruct/
+└── MJCF-Full/checkpoint-190/  # 仅评测 MJCF-Full 时需要</pre>
 <p>默认保留 <code>configs/full.yaml</code> 中的 <code>data_root: ../data</code>，该路径相对于 <code>configs/</code> 解析。下文的 <code>data/</code> 均指项目下的数据目录。若使用本机其他磁盘，在下载前将 <code>data_root</code> 改为实际绝对路径，并将下文各项路径中的 <code>data/</code> 换为同一个目录。</p>
 </section>
 <section id="model">
@@ -95,7 +96,7 @@ python3 -m pip install -e .</pre>
 <details><summary>使用 Hugging Face CLI 下载基础模型</summary>
 <pre>hf download Qwen/Qwen3-VL-4B-Instruct --local-dir ~/models/Qwen3-VL-4B-Instruct</pre>
 </details>
-<p>在 <code>configs/models/base.yaml</code> 中填写本机的 <code>model_path</code>。以下示例评测基础模型。</p>
+<p>以下是 <code>configs/models/base.yaml</code> 的默认设置。<code>~</code> 表示当前用户的主目录。若基础模型保存在其他位置，请修改所用模型配置中的 <code>model_path</code>。</p>
 <pre>name: qwen3-vl-4b-base
 adapter: qwen3_vl
 model_path: ~/models/Qwen3-VL-4B-Instruct
@@ -103,7 +104,7 @@ adapter_path: null
 dtype: bfloat16
 device_map: auto
 attn_implementation: sdpa</pre>
-<p>评测 LoRA 时，另将同一检查点的 <code>adapter_config.json</code> 和 <code>adapter_model.safetensors</code> 放在本机同一目录中，运行时通过 <code>--adapter</code> 指定。只有 <a href="#lingoqa">LingoQA</a> 需要单独下载裁判模型。</p>
+<p>评测 MJCF-Full 时，<code>configs/models/finetuned.yaml</code> 默认从 <code>~/models/MJCF-Full/checkpoint-190/</code> 读取同一检查点的 <code>adapter_config.json</code> 和 <code>adapter_model.safetensors</code>。其他 LoRA 目录可通过 <code>--adapter</code> 指定。只有 <a href="#lingoqa">LingoQA</a> 需要单独下载裁判模型。</p>
 </section>
 <section id="downloads">
 <h2><a class="back" href="#top">目录 ↑</a><span class="num">03</span>逐项下载原始数据</h2>
