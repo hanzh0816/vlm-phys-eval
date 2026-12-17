@@ -14,7 +14,7 @@ import unittest
 import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vlm_phys_eval.benchmarks import mme, mmmu, quantiphy
 
@@ -97,6 +97,16 @@ class QuantiPhyTests(unittest.TestCase):
         zero_model = StubModel("0 cm")
         self.assertEqual(quantiphy.predict(sample, zero_model, {"generation": {}}), 0.0)
         self.assertEqual(zero_model.calls, 1)
+
+    def test_batched_retries_only_repeat_unparsed_answers(self):
+        model = Mock()
+        model.generate_batch.side_effect = [["?", "0", "?"], ["?", "2"]]
+        model.generate.return_value = "?"
+        samples = [{"messages": [i]} for i in range(3)]
+        answers = quantiphy.predict_batch(samples, model, {"generation": {}})
+        self.assertEqual(answers, [None, 0, 2])
+        self.assertEqual(model.generate_batch.call_args.args[0], [[0], [2]])
+        self.assertEqual([call.args[0] for call in model.generate.call_args_list], [[0]] * 3)
 
     def test_adapter_matches_unmodified_official_csv_evaluator(self):
         with (FIXTURES / "quantiphy_validation.csv").open(newline="") as stream:

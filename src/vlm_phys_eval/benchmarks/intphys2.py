@@ -7,7 +7,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
-from ..common import metric
+from ..common import generate_batch, metric
 from ..data import hf_snapshot, write_jsonl
 
 
@@ -70,12 +70,18 @@ def prepare(config, destination):
 
 
 def predict(sample, model, config):
-    trials = []
+    return predict_batch([sample], model, config)[0]
+
+
+def predict_batch(samples, model, config):
+    trials = [[] for _ in samples]
     for prompt_index, prompt in enumerate(PROMPTS):
-        messages = [{"role": "system", "content": [{"type": "text", "text": prompt}]}] + sample["messages"]
+        system = {"role": "system", "content": [{"type": "text", "text": prompt}]}
+        conversations = [[system, *sample["messages"]] for sample in samples]
         for repeat in config.get("repeats", [1, 2]):
-            text = model.generate(messages, config["generation"])
-            trials.append({"prompt": prompt_index, "repeat": repeat, "text": text})
+            answers = generate_batch(model, conversations, config)
+            for row, text in zip(trials, answers):
+                row.append({"prompt": prompt_index, "repeat": repeat, "text": text})
     return trials
 
 

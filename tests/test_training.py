@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -68,6 +69,7 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(saved["benchmarks"], benchmarks)
         self.assertEqual(saved["experiment"]["training"], {"steps": 27, "seed": 42, "effective_batch_size": 128})
 
+    @patch.dict(os.environ, CUDA_VISIBLE_DEVICES="0")
     def test_runner_and_export_only_include_steps_when_supplied(self):
         run = self.run_dir
         output = run / "results.json"

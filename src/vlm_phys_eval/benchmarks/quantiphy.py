@@ -5,7 +5,7 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-from ..common import metric
+from ..common import generate_batch, metric
 from ..data import hf_snapshot, write_jsonl
 from ..vendor.quantiphy_parser import build_context_prefix, parse_number
 
@@ -95,11 +95,22 @@ def prepare(config, destination):
 
 
 def predict(sample, model, config):
+    return predict_batch([sample], model, config)[0]
+
+
+def predict_batch(samples, model, config):
+    values = [None] * len(samples)
+    pending = list(range(len(samples)))
     for _ in range(5):
-        value = parse_number(model.generate(sample["messages"], config["generation"]))
-        if not math.isnan(value):
-            return value
-    return None
+        answers = generate_batch(model, [samples[i]["messages"] for i in pending], config)
+        for i, answer in zip(pending, answers):
+            value = parse_number(answer)
+            if not math.isnan(value):
+                values[i] = value
+        pending = [i for i in pending if values[i] is None]
+        if not pending:
+            break
+    return values
 
 
 def _mean(values):

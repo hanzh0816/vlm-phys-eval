@@ -1,6 +1,6 @@
 # VLM physical understanding evaluation
 
-项目只保留[全量评测](configs/full.yaml)。八个基准按四类能力展示，各自使用完整评测集和官方指标。一次运行加载一个模型，结果按基准写入同一个 JSON 文件。
+项目只保留[全量评测](configs/full.yaml)。八个基准按四类能力展示，各自使用完整评测集和官方指标。一次运行评测一个模型，所有可见 GPU 共同处理当前基准，主进程按基准将结果写入同一个 JSON 文件。
 
 评测数据、提示词、抽帧和评分属于 benchmark；权重加载、chat template、张量处理和生成属于 model adapter。第一版提供 Qwen3-VL 的 base、PEFT LoRA 和 merged checkpoint 加载，新增其他 VLM 只需按约定实现一个模型适配器。
 
@@ -25,19 +25,27 @@ CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml \
   --limit 2 --output outputs/smoke-base.json
 
-# 正式运行基础模型
-CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
-  --model configs/models/base.yaml \
+# 八张卡共同评测基础模型，每张卡每批最多处理两条样本
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
+  --model configs/models/base.yaml --batch-size 2 \
   --output outputs/base-full.json
 
-# 直接在基础配置上挂载任意 LoRA checkpoint
-CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
+# 在所有可见 GPU 上评测同一份 LoRA
+vlm-phys-eval \
   --model configs/models/base.yaml \
   --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-190 \
   --output outputs/mjcf-full-190.json
 ```
 
-MJCF-Full 使用 Pilot 训练集的 24,240 个视角，经过 190 次参数更新，学习根据 RGB-D 图像生成静态 MJCF。评测已合并的权重时，参考 `configs/models/merged.example.yaml`。用 `CUDA_VISIBLE_DEVICES` 选择 GPU，`--name` 指定结果中的模型名。
+MJCF-Full 使用 Pilot 训练集的 24,240 个视角，经过 190 次参数更新，学习根据 RGB-D 图像生成静态 MJCF。评测已合并的权重时，参考 `configs/models/merged.example.yaml`。用 `--name` 指定结果中的模型名。
+
+### 单机多卡与批量推理
+
+每次评测只启动一条命令。用 `CUDA_VISIBLE_DEVICES` 指定可见 GPU，例如 `0,2,5`。只选一张卡时，程序在当前进程中推理。选择多张卡时，程序为每张卡启动一个进程，各自加载一份完整模型，跨基准复用。每个进程完成一批后就领取下一批。
+
+`--batch-size` 指定每张卡每批最多处理的样本数，默认为 1。设为 1 时仍可使用多张卡。批量推理时，程序将图片数量相近的题目排在一起。实际显存占用还取决于分辨率、视频帧数和回答长度。需要为不同基准设置不同批量时，可分次使用 `--bench`，将同一模型的结果写入同一个 `--output`。
+
+主进程按原题序汇总当前基准的全部预测，调用该基准的评分程序。IntPhys 2 的每段视频仍生成六次回答，六次共用解码后的帧。QuantiPhy 只对未解析出数值的题目重试。评测所用的 GPU 数和批量大小与结果文件中的训练参数 `experiment.training` 相互独立。
 
 QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.jsonl`。
 
@@ -106,10 +114,10 @@ python3 scripts/print_result.py outputs/mjcf-full-190.json
 
 ## 扩展与验证
 
-[接口约定](docs/adapter-contract.md) 描述模型适配器与 benchmark 接口。接入新模型只需实现 `Model(config)`、`generate(messages, generation) -> str`、`close()`，在模型 YAML 中用 `adapter: package.module:Model` 指定即可；新增 benchmark 在 `benchmarks/<name>.py` 实现 `prepare/predict/score` 并加入套件配置。
+[接口约定](docs/adapter-contract.md) 描述模型适配器与 benchmark 接口。接入新模型时实现 `Model(config)`、`generate(messages, generation)` 和 `close()`，批量推理还需实现 `generate_batch(conversations, generation)`。在模型 YAML 中用 `adapter: package.module:Model` 指定适配器。新增 benchmark 时在 `benchmarks/<name>.py` 实现预测与评分，并加入套件配置。
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-测试覆盖官方评分器对照、已发布输出回归、多图插入顺序、视频采样、缺失数据报错、按 bench 增量保存与跳过，以及 GPU 评分器延后执行。
+测试覆盖进程间的 GPU 分配、批量预测与题序恢复、多图顺序、视频采样、多轮生成、官方评分器对照、按基准续评和延后执行 GPU 评分。

@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vlm_phys_eval.benchmarks import erqa, intphys2, lingoqa
 from vlm_phys_eval.data import read_jsonl
@@ -30,6 +30,15 @@ class IntPhysProtocolTests(unittest.TestCase):
         self.assertEqual(len(result), 6)
         self.assertEqual([messages[0]["content"][0]["text"] for messages, _ in model.calls],
                          [prompt for prompt in intphys2.PROMPTS for _ in range(2)])
+
+    def test_batched_trials_stay_with_their_video(self):
+        model = Mock()
+        model.generate_batch.side_effect = [[f"a{i}", f"b{i}"] for i in range(6)]
+        samples = [{"messages": []}, {"messages": []}]
+        a, b = intphys2.predict_batch(samples, model, {"generation": {}})
+        self.assertEqual([trial["text"] for trial in a], [f"a{i}" for i in range(6)])
+        self.assertEqual([trial["text"] for trial in b], [f"b{i}" for i in range(6)])
+        self.assertEqual([(t["prompt"], t["repeat"]) for t in a], [(i, r) for i in range(3) for r in (1, 2)])
 
     def test_best_is_selected_independently_for_each_group(self):
         samples = [

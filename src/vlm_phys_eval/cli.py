@@ -6,7 +6,7 @@ from .runner import evaluate
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Sequential physical/general VLM evaluation")
+    parser = argparse.ArgumentParser(description="Evaluate one VLM on all visible GPUs")
     parser.add_argument("--model", required=True, help="Model YAML configuration")
     parser.add_argument("--suite", default="configs/full.yaml", help="Benchmark suite YAML")
     parser.add_argument("--bench", action="append", help="Select a benchmark; repeat for multiple")
@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--name", help="Override the model name recorded in the result file")
     parser.add_argument("--output", help="Result JSON file path (default: <output_root>/<model>.json)")
     parser.add_argument("--limit", type=int, help="First N samples per benchmark, for smoke testing")
+    parser.add_argument("--batch-size", type=int, default=1, help="Maximum samples per GPU per batch")
     args = parser.parse_args()
 
     suite = load_suite(args.suite, args.bench)
@@ -23,5 +24,5 @@ def main():
         model["name"] += "-" + Path(model["adapter_path"]).name
     if args.name:
         model["name"] = args.name
-    output = evaluate(suite, model, args.output, args.limit)
+    output = evaluate(suite, model, args.output, args.limit, batch_size=args.batch_size)
     print(f"Results: {output}", flush=True)

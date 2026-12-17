@@ -244,17 +244,18 @@ judge:
 </section>
 <section id="run">
 <h2><a class="back" href="#top">目录 ↑</a><span class="num">05</span>运行评测</h2>
-<p>在项目根目录激活 <code>.venv</code>，用 <code>--bench</code> 选择已经生成清单的基准。命令中的 <code>CUDA_VISIBLE_DEVICES=0</code> 表示使用本机的 0 号 GPU。</p>
+<p>在项目根目录激活 <code>.venv</code>，用 <code>--bench</code> 选择已生成清单的基准。运行一次 <code>vlm-phys-eval</code> 即可使用本机所有可见 GPU。用 <code>CUDA_VISIBLE_DEVICES=0</code> 指定单卡，或用 <code>CUDA_VISIBLE_DEVICES=0,2</code> 选用两张卡。</p>
+<p>单卡时，程序在当前进程中推理。多卡时，每张卡各加载一份完整模型，空闲的卡领取当前基准的下一批题目。<code>--batch-size</code> 指定每张卡每批最多处理的样本数，默认值为 1。多图题和长视频会占用更多显存，可以按需减小批量。</p>
 <h3>只评测 QuantiPhy-val 和 ERQA</h3>
 <pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml --name Base \
   --bench quantiphy --bench erqa \
   --output outputs/base/results.json</pre>
-<h3>评测全部八项</h3>
-<p>省略 <code>--bench</code> 时默认读取 <code>configs/full.yaml</code>。如果已按上一条命令完成两项，在同一配置下继续运行会跳过已完成的基准。</p>
-<pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
-  --model configs/models/base.yaml --name Base \
-  --output outputs/base/results.json</pre>
+<h3>用八张卡评测全部八项</h3>
+<p>省略 <code>--bench</code> 时默认评测 <code>configs/full.yaml</code> 中的全部基准。以下命令使用独立的输出文件。</p>
+<pre>CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
+  --model configs/models/base.yaml --name Base --batch-size 2 \
+  --output outputs/base-full/results.json</pre>
 <h3>评测带 LoRA 的模型</h3>
 <p>把 <code>--adapter</code> 后的示例路径换成本机的 LoRA 权重目录，目录名可以自定。</p>
 <pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
@@ -262,7 +263,7 @@ judge:
   --adapter ~/models/my-lora/checkpoint-190 --name my-lora-190 \
   --output outputs/my-lora-190/results.json</pre>
 <p>只复制权重也能评测。如需自动读取训练参数，请在本例的 <code>~/models/my-lora/</code> 下保留训练时的 <code>args.json</code>。SFT 还可保留 <code>config.json</code> 和 <code>data/train.jsonl</code>，CE 或 DPO 可保留 <code>settings.json</code>。优化步数可在导入看板前手动填入结果 JSON 的 <code>experiment.training.steps</code>。</p>
-<p>每个 checkpoint 和每套评测配置使用独立的输出文件。程序按基准名跳过已完成项。结果文件保留各项汇总指标，不保存逐题预测。</p>
+<p>每个 checkpoint 和每套评测配置使用独立的输出文件。主进程按原题序汇总预测，对完整基准统一评分，并将汇总指标写入同一份 JSON。LingoQA 在所有 GPU 释放评测模型后调用 Lingo-Judge。中断后重跑同一命令时，程序跳过已经写入结果的基准，重新评测未完成的基准。</p>
 </section>
 <footer>vlm-phys-eval · 本机配置依据为 pyproject.toml、configs/ 和 src/vlm_phys_eval/。本文可独立保存，下载链接指向各项数据及模型的公开发布页。</footer>
 </main>

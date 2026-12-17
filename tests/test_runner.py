@@ -1,4 +1,5 @@
 import json
+import os
 import random
 import tempfile
 import unittest
@@ -26,6 +27,55 @@ class FakeModel:
         self.closed = True
 
 
+class EchoModel:
+    """A spawn-importable adapter that records worker lifetime without requiring GPUs."""
+
+    def __init__(self, config):
+        self.device = Path(config["directory"]) / os.environ["CUDA_VISIBLE_DEVICES"]
+        self.device.touch(exist_ok=False)
+
+    def generate(self, messages, generation):
+        return messages[0]["content"][-1]["text"]
+
+    def generate_batch(self, conversations, generation):
+        return [self.generate(messages, generation) for messages in conversations]
+
+    def close(self):
+        self.device.with_suffix(".closed").touch()
+
+
+class ParallelTests(unittest.TestCase):
+    @patch.dict(os.environ, CUDA_VISIBLE_DEVICES="3,7")
+    def test_workers_restore_order_limit_once_and_release_before_judge(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            samples = []
+            for i, count in enumerate([1, 3, 1, 2, 2, 4]):
+                content = [{"type": "image", "path": "unused"}] * count
+                content.append({"type": "text", "text": str(i)})
+                samples.append({"id": str(i), "messages": [{"role": "user", "content": content}],
+                                "target": str(i), "metadata": {"question_type": "x", "image_mode": "multi"}})
+            write_jsonl(root / "samples.jsonl", samples)
+            suite = {"benchmarks": [
+                {"name": name, "protocol": "test", "data_dir": path, "score_seed": 0, "generation": {}}
+                for name in ("erqa", "lingoqa")
+            ]}
+            config = {"name": "echo", "adapter": f"{__name__}:EchoModel", "directory": path}
+
+            def judge(rows, predictions, bench):
+                self.assertEqual({p.stem for p in root.glob("*.closed")}, {"3", "7"})
+                self.assertEqual(predictions, ["0", "1", "2", "3", "4"])
+                return {"metrics": [metric("score", 100, len(rows))]}
+
+            with patch("vlm_phys_eval.benchmarks.lingoqa.score", side_effect=judge):
+                output = evaluate(suite, config, root / "result.json", limit=5, batch_size=2)
+            results = json.loads(output.read_text())["benchmarks"]
+            self.assertEqual(results["erqa"]["n"], 5)
+            self.assertEqual(results["erqa"]["metrics"][0]["value"], 100)
+            self.assertEqual(results["lingoqa"]["n"], 5)
+
+
+@patch.dict(os.environ, CUDA_VISIBLE_DEVICES="0")
 class RunnerTests(unittest.TestCase):
     def test_resume_cannot_mix_smoke_or_subset_results_with_full_evaluation(self):
         with tempfile.TemporaryDirectory() as path:
@@ -159,7 +209,7 @@ class RunnerTests(unittest.TestCase):
     def test_cli_adapter_override_preserves_base_config_and_passes_output(self):
         config = Path(__file__).parents[1] / "configs/models/base.yaml"
         argv = ["vlm-phys-eval", "--model", str(config), "--adapter", "/tmp/checkpoint-42",
-                "--name", "finetuned", "--output", "/tmp/results.json", "--limit", "2"]
+                "--name", "finetuned", "--output", "/tmp/results.json", "--limit", "2", "--batch-size", "4"]
         with patch("sys.argv", argv), patch("vlm_phys_eval.cli.load_suite", return_value={}), patch("vlm_phys_eval.cli.evaluate", return_value=Path("/tmp/results.json")) as run:
             main()
         _, model, output, limit = run.call_args.args
@@ -167,6 +217,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(model, expected)
         self.assertEqual(output, "/tmp/results.json")
         self.assertEqual(limit, 2)
+        self.assertEqual(run.call_args.kwargs["batch_size"], 4)
 
     def test_fps_sampling_preserves_indices_and_pre_cap_count(self):
         self.assertEqual(frame_indices(120, 30, {"mode": "fps", "fps": 1, "frame_factor": 2, "min_frames": 4, "max_frames": 768}), ([0, 40, 79, 119], 4))

@@ -7,6 +7,12 @@ def predict_once(sample, model, config):
     return model.generate(sample["messages"], config["generation"])
 
 
+def generate_batch(model, conversations, config):
+    if len(conversations) == 1:
+        return [model.generate(conversations[0], config["generation"])]
+    return model.generate_batch(conversations, config["generation"])
+
+
 def metric(name, value, n, group="overall", unit="percent"):
     return {"name": name, "group": str(group), "value": value, "unit": unit, "n": int(n)}
 
