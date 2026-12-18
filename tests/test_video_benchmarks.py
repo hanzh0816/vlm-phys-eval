@@ -153,6 +153,27 @@ class LingoQAProtocolTests(unittest.TestCase):
         self.assertEqual(texts[0], "[CLS]\nQuestion: What Happens?\nAnswer: stops\nStudent: stops")
         self.assertEqual(len(texts), 2)
 
+    def test_judge_batches_reference_pairs_and_short_final_batch(self):
+        import torch
+
+        transformers = Mock()
+        tokenizer = transformers.AutoTokenizer.from_pretrained.return_value
+        tokenizer.cls_token = "[CLS]"
+        tokenizer.return_value = {"input_ids": torch.tensor([1])}
+        classifier = transformers.AutoModelForSequenceClassification.from_pretrained.return_value
+        judge = classifier.eval.return_value.to.return_value
+        judge.side_effect = [Mock(logits=torch.tensor([[-1.0], [1.0]] * 32)),
+                             Mock(logits=torch.tensor([[0.0], [-1.0]]))]
+        samples = (self._samples() * 17)[:33]
+        config = {"judge": {"path": "judge", "device": "cpu"}}
+        with patch.dict("sys.modules", transformers=transformers):
+            result = lingoqa.score(samples, [str(i) for i in range(33)], config)
+        self.assertEqual([len(call.args[0]) for call in tokenizer.call_args_list], [64, 2])
+        self.assertEqual(tokenizer.call_args.args[0],
+                         lingoqa.judge_inputs("What Happens?", ["Stops", "Brakes"], "32", "[CLS]"))
+        self.assertEqual(result["samples"][0]["reference_logits"], [-1.0, 1.0])
+        self.assertEqual([row["correct"] for row in result["samples"]], [True] * 32 + [False])
+
     def test_max_logit_and_strict_positive_threshold(self):
         samples = self._samples()
         predictions = ["answer" for _ in samples]

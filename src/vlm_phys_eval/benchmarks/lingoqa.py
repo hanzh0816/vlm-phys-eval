@@ -91,14 +91,18 @@ def judge_logits(samples, predictions, config):
     device = judge_config.get("device", "cuda:0")
     tokenizer = AutoTokenizer.from_pretrained(path, use_fast=True)
     model = AutoModelForSequenceClassification.from_pretrained(path).eval().to(device)
+    batch_size = 32
     logits = []
     with torch.inference_mode():
-        for sample, prediction in zip(samples, predictions):
-            texts = judge_inputs(sample["metadata"]["question"], sample["target"],
-                                 prediction, tokenizer.cls_token)
+        for start in range(0, len(samples), batch_size):
+            texts = []
+            for i, sample in enumerate(samples[start:start + batch_size], start):
+                texts.extend(judge_inputs(sample["metadata"]["question"], sample["target"],
+                                          predictions[i], tokenizer.cls_token))
             encoded = tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=128)
             output = model(**{key: value.to(device) for key, value in encoded.items()})
-            logits.append(output.logits.squeeze(-1).cpu().tolist())
+            # Each question has two consecutive references in the flattened batch.
+            logits.extend(output.logits.reshape(-1, 2).cpu().tolist())
     del model
     if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
