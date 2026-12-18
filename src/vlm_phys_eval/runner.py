@@ -1,13 +1,14 @@
-"""Distribute prediction batches across GPUs and score each benchmark in order."""
+"""Distribute inference across GPUs and score each benchmark in order."""
 
 import atexit
 import json
 import multiprocessing
 import os
 import random
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from functools import partial
+from itertools import islice
 from pathlib import Path
 
 from . import registry
@@ -41,12 +42,41 @@ def _predict(bench, batch, model=None):
     return module.predict_batch(batch, model, bench)
 
 
+def _continuous_predictions(model, workers, bench, samples):
+    # Each thread follows one sample's protocol, including any dependent retries.
+    predict = registry.benchmark(bench["name"]).predict
+    queue = iter(enumerate(samples))
+    predictions = [None] * len(samples)
+    done = 0
+    with ThreadPoolExecutor(workers) as pool:
+        pending = {}
+        while done < len(samples):
+            for i, sample in islice(queue, workers - len(pending)):
+                pending[pool.submit(predict, sample, model, bench)] = i
+            completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in completed:
+                predictions[pending.pop(future)] = future.result()
+            done += len(completed)
+            print(f"{bench['name']} {done}/{len(samples)}", flush=True)
+    return predictions
+
+
 @contextmanager
-def _predictor(config):
+def _predictor(config, batch_size):
     devices = _visible_devices()
+    if config.get("adapter") == "qwen3_vl_vllm":
+        replicas = len(devices)
+        concurrency = batch_size or 16
+        options = {**config, "data_parallel_size": replicas, "max_num_seqs": concurrency}
+        with closing(registry.model(options)) as model:
+            # Two additional slots per GPU let media loading overlap decoding.
+            yield partial(_continuous_predictions, model, replicas * (concurrency + 2))
+        return
+
+    batch_size = batch_size or 1
     if len(devices) <= 1:
         with closing(registry.model(config)) as model:
-            yield lambda bench, batches: map(partial(_predict, bench, model=model), batches)
+            yield partial(_predictions, map, model, batch_size)
         return
 
     ctx = multiprocessing.get_context("spawn")
@@ -55,10 +85,10 @@ def _predictor(config):
         available.put(device)
     with ProcessPoolExecutor(len(devices), mp_context=ctx, initializer=_init_worker,
                              initargs=(available, config)) as pool:
-        yield lambda bench, batches: pool.map(partial(_predict, bench), batches)
+        yield partial(_predictions, pool.map, None, batch_size)
 
 
-def _predictions(predict, bench, samples, batch_size):
+def _predictions(map_batches, model, batch_size, bench, samples):
     # Group similar image counts to reduce padding. Dispatch larger batches first.
     order = list(range(len(samples)))
     if batch_size > 1:
@@ -68,7 +98,7 @@ def _predictions(predict, bench, samples, batch_size):
     batches = ([samples[i] for i in group] for group in groups)
     predictions = [None] * len(samples)
     done = 0
-    for group, answers in zip(groups, predict(bench, batches)):
+    for group, answers in zip(groups, map_batches(partial(_predict, bench, model=model), batches)):
         for i, answer in zip(group, answers):
             predictions[i] = answer
         done += len(group)
@@ -88,7 +118,7 @@ def _score(module, benchmark, samples, predictions):
     return {"protocol": benchmark["protocol"], "n": len(samples), **result}
 
 
-def evaluate(suite, model_config, output_path=None, limit=None, *, batch_size=1):
+def evaluate(suite, model_config, output_path=None, limit=None, *, batch_size=None):
     output = Path(output_path or Path(suite["output_root"]) / f"{model_config['name']}.json").resolve()
     adapter = _adapter_path(model_config)
     if output.exists():
@@ -118,14 +148,14 @@ def evaluate(suite, model_config, output_path=None, limit=None, *, batch_size=1)
             raise FileNotFoundError(f"Prepared benchmark data not found: {samples_path}")
 
     deferred = []
-    with _predictor(model_config) as predict:
+    with _predictor(model_config, batch_size) as predict:
         for bench in pending:
             name = bench["name"]
             module = registry.benchmark(name)
             samples = read_jsonl(Path(bench["data_dir"]) / "samples.jsonl")
             if limit is not None:
                 samples = samples[:limit]
-            predictions = _predictions(predict, bench, samples, batch_size)
+            predictions = predict(bench, samples)
             if getattr(module, "GPU_SCORER", False):
                 deferred.append((module, bench, samples, predictions))
             else:

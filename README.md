@@ -39,11 +39,31 @@ vlm-phys-eval \
 
 MJCF-Full 使用 Pilot 训练集的 24,240 个视角，经过 190 次参数更新，学习根据 RGB-D 图像生成静态 MJCF。评测已合并的权重时，参考 `configs/models/merged.example.yaml`。用 `--name` 指定结果中的模型名。
 
-### 单机多卡与批量推理
+### vLLM 离线并行推理
 
-每次评测只启动一条命令。用 `CUDA_VISIBLE_DEVICES` 指定可见 GPU，例如 `0,2,5`。只选一张卡时，程序在当前进程中推理。选择多张卡时，程序为每张卡启动一个进程，各自加载一份完整模型，跨基准复用。每个进程完成一批后就领取下一批。
+在项目根目录安装可选依赖。`configs/models/vllm.yaml` 默认加载同一份 Qwen3-VL-4B-Instruct 基础权重，可用 `--adapter` 指定 LoRA。评测程序直接调用本机的 vLLM 引擎，无需启动服务。
+
+```bash
+python3 -m pip install -e '.[vllm]'
+
+# 在八张卡上评测一个模型，省略 --adapter 即可评测基础模型
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
+  --model configs/models/vllm.yaml --batch-size 16 \
+  --adapter ~/models/MJCF-Full/checkpoint-190 \
+  --output outputs/mjcf-full-190-vllm.json
+```
+
+vLLM 在每张可见 GPU 上加载一份完整模型，通过数据并行分配请求。CPU 线程并发准备媒体并按题提交请求。每张卡独立执行连续批处理，一条序列完成后就能加入下一条。`--batch-size` 指定每张卡同时调度的序列数上限（`max_num_seqs`），默认 16。八张卡合计最多同时调度 128 条，实际并发量取决于输入长度和可用显存。
+
+模型配置中的 `max_num_batched_tokens` 限制每张卡每个调度步骤处理的 token 总数。每题的输出上限仍由各基准的 `max_new_tokens` 决定。默认使用模型原有的上下文长度，保留 QuantiPhy 的 100,000 token 生成上限。两种引擎共用对话模板、媒体顺序、抽帧和缩放代码，均使用 BF16 和贪心解码。切换引擎时使用独立的结果文件。
+
+### Transformers 批量推理
+
+用 `CUDA_VISIBLE_DEVICES` 指定可见 GPU，例如 `0,2,5`。只选一张卡时，程序在当前进程中推理。选择多张卡时，程序为每张卡启动一个进程，各自加载一份完整模型，跨基准复用。每个进程完成一批后就领取下一批。
 
 `--batch-size` 指定每张卡每批最多处理的样本数，默认为 1。设为 1 时仍可使用多张卡。批量推理时，程序将图片数量相近的题目排在一起。实际显存占用还取决于分辨率、视频帧数和回答长度。需要为不同基准设置不同批量时，可分次使用 `--bench`，将同一模型的结果写入同一个 `--output`。
+
+### 评分与续评
 
 主进程按原题序汇总当前基准的全部预测，调用该基准的评分程序。IntPhys 2 的每段视频仍生成六次回答，六次共用解码后的帧。QuantiPhy 只对未解析出数值的题目重试。评测所用的 GPU 数和批量大小与结果文件中的训练参数 `experiment.training` 相互独立。
 
@@ -51,7 +71,7 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
 
 使用 `--bench quantiphy --bench mme` 可以只跑 QuantiPhy 和 MME，每项仍覆盖完整评测集。`--limit` 只用于调试，结果单独保存，不导入看板。若更改了 `--limit` 或切换到全量评测，请另选 `--output` 文件。
 
-每完成一项，程序就把指标写入结果文件。中断后用相同的模型和输出路径重跑，程序会跳过已完成的项目。更换检查点或迁移到其他机器后，如果 LoRA 的绝对路径发生变化，请用 `--output` 指定新的结果文件。LingoQA 在 VLM 释放显存后调用 Lingo-Judge 评分。
+每完成一项，程序就把指标写入结果文件。中断后用相同的模型和输出路径重跑，程序会跳过已完成的项目。更换检查点或迁移到其他机器后，如果 LoRA 的绝对路径发生变化，请用 `--output` 指定新的结果文件。LingoQA 在 VLM 释放显存后调用 Lingo-Judge，每批最多处理 32 题，分别取每题两条参考答案的最大 logit。
 
 ## 覆盖范围
 
@@ -114,10 +134,10 @@ python3 scripts/print_result.py outputs/mjcf-full-190.json
 
 ## 扩展与验证
 
-[接口约定](docs/adapter-contract.md) 描述模型适配器与 benchmark 接口。接入新模型时实现 `Model(config)`、`generate(messages, generation)` 和 `close()`，批量推理还需实现 `generate_batch(conversations, generation)`。在模型 YAML 中用 `adapter: package.module:Model` 指定适配器。新增 benchmark 时在 `benchmarks/<name>.py` 实现预测与评分，并加入套件配置。
+[接口约定](docs/adapter-contract.md) 描述模型适配器与 benchmark 接口。接入新模型时实现 `Model(config)`、`generate(messages, generation)` 和 `close()`，使用固定批次时还需实现 `generate_batch(conversations, generation)`。在模型 YAML 中用 `adapter: package.module:Model` 指定适配器。新增 benchmark 时在 `benchmarks/<name>.py` 实现预测与评分，并加入套件配置。
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-测试覆盖进程间的 GPU 分配、批量预测与题序恢复、多图顺序、视频采样、多轮生成、官方评分器对照、按基准续评和延后执行 GPU 评分。
+测试覆盖进程间的 GPU 分配、模拟 vLLM 引擎的请求调度、批量预测与题序恢复、多图顺序、视频采样、多轮生成、官方评分器对照、按基准续评和 Lingo-Judge 批量评分。

@@ -1,7 +1,10 @@
 from importlib import import_module
 
 
-MODELS = {"qwen3_vl": "vlm_phys_eval.models.qwen3_vl:Model"}
+MODELS = {
+    "qwen3_vl": "vlm_phys_eval.models.qwen3_vl:Model",
+    "qwen3_vl_vllm": "vlm_phys_eval.models.qwen3_vl_vllm:Model",
+}
 
 
 def benchmark(name):

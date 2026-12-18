@@ -249,7 +249,7 @@
   }
   .bar-row {
     display: grid;
-    grid-template-columns: 185px 1fr 78px;
+    grid-template-columns: 9em 1fr 6em;
     align-items: center;
     gap: 12px;
     font-size: 13px;
@@ -533,7 +533,7 @@
     <div class="kpi-row">
       <div class="kpi">
         <strong>单机多卡</strong>
-        <span>每张 GPU 加载一份完整模型，空闲时领取下一批题目。</span>
+        <span>每张可见 GPU 加载一份完整模型，共同处理同一基准中的不同题目。</span>
       </div>
       <div class="kpi">
         <strong>8 个模块</strong>
@@ -541,7 +541,7 @@
       </div>
       <div class="kpi">
         <strong>批量推理</strong>
-        <span><code>--batch-size</code> 指定每张卡每批最多处理的样本数，默认值为 1。</span>
+        <span>Transformers 每张卡默认每批处理 1 题。vLLM 每张卡默认同时处理最多 16 条序列。</span>
       </div>
       <div class="kpi">
         <strong>1 个文件</strong>
@@ -592,8 +592,8 @@
             <rect x="404" y="24" width="214" height="110" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
             <text x="511" y="49" text-anchor="middle" font-size="13" font-weight="700" fill="#047857">3. 按基准依次推理</text>
             <text x="511" y="71" text-anchor="middle" font-size="11.5" fill="#334155">每张卡加载一份模型</text>
-            <text x="511" y="92" text-anchor="middle" font-size="11" fill="#475569">空闲 GPU 领取下一批题目</text>
-            <text x="511" y="110" text-anchor="middle" font-size="11" fill="#475569">每批最多处理 --batch-size 条样本</text>
+            <text x="511" y="92" text-anchor="middle" font-size="11" fill="#475569">Transformers 按批次分配题目</text>
+            <text x="511" y="110" text-anchor="middle" font-size="11" fill="#475569">vLLM 对并发请求进行连续批处理</text>
             <text x="511" y="126" text-anchor="middle" font-size="10.5" fill="#047857">主进程按原题序汇总预测</text>
 
             <!-- 4A -->
@@ -608,7 +608,7 @@
             <text x="763" y="161" text-anchor="middle" font-size="13" font-weight="700" fill="#b45309">4B. GPU 评分项（LingoQA）</text>
             <text x="763" y="182" text-anchor="middle" font-size="11" fill="#475569">模块声明 GPU_SCORER = True</text>
             <text x="763" y="200" text-anchor="middle" font-size="11" font-weight="600" fill="#b45309">所有 GPU 释放评测模型</text>
-            <text x="763" y="218" text-anchor="middle" font-size="11" fill="#475569">主进程加载 Lingo-Judge 评分</text>
+            <text x="763" y="218" text-anchor="middle" font-size="11" fill="#475569">Lingo-Judge 每批最多评 32 题</text>
             <text x="763" y="234" text-anchor="middle" font-size="10.5" fill="#92400e">full.yaml 将其排在最后</text>
 
             <!-- 5 -->
@@ -681,9 +681,14 @@
             </thead>
             <tbody>
               <tr>
-                <td>如何分配多张 GPU 的工作</td>
-                <td>单卡在当前进程推理。多卡通过 <code>spawn</code> 启动进程池，每个进程绑定一张卡，跨基准复用模型。批量推理时优先将图片数量相近的题目分到同一批。主进程按原题序汇总预测，对每项基准调用一次 <code>score()</code>。</td>
+                <td>Transformers 如何分配题目</td>
+                <td>单卡在当前进程推理。多卡通过 <code>spawn</code> 启动进程池，每个进程绑定一张卡，跨基准复用模型。程序将图片数量相近的题目分到同一批，由空闲的 GPU 领取。</td>
                 <td><code>runner.py</code></td>
+              </tr>
+              <tr>
+                <td>vLLM 如何分配请求</td>
+                <td>多个 CPU 线程并发执行各题的 <code>predict()</code>，按基准规定的次数提交生成请求。vLLM 通过原生数据并行将请求分配到各张卡。每张卡独立进行连续批处理，已有请求结束后即可加入新请求。</td>
+                <td><code>runner.py</code>、<code>models/qwen3_vl_vllm.py</code></td>
               </tr>
               <tr>
                 <td>防止标准答案泄露给模型</td>
@@ -697,7 +702,7 @@
               </tr>
               <tr>
                 <td>LingoQA 评分模型与 VLM 抢显存</td>
-                <td><code>lingoqa.py</code> 声明 <code>GPU_SCORER = True</code>。所有 GPU 释放评测模型后，主进程调用 Lingo-Judge 评分。</td>
+                <td><code>lingoqa.py</code> 声明 <code>GPU_SCORER = True</code>。所有 GPU 释放评测模型后，主进程调用 Lingo-Judge，每批最多评 32 题。评分批量独立于 <code>--batch-size</code>。</td>
                 <td><code>runner.py</code>、<code>benchmarks/lingoqa.py</code></td>
               </tr>
               <tr>
@@ -714,36 +719,41 @@
 
   <!-- 02 代码结构 -->
   <section id="structure">
-    <h2 class="sec-title"><span class="sec-idx">02</span> 代码结构与体量分布</h2>
+    <h2 class="sec-title"><span class="sec-idx">02</span> 代码结构与文件分布</h2>
 
     <div class="stack">
       <div class="card">
-        <div class="card-label"><span class="tag tag-slate">代码量分布</span> 图中所列的源码与配置共 2,499 行，含官方解析器与提示词</div>
+        <div class="card-label"><span class="tag tag-slate">文件数量</span> 按下方目录列出各模块的实现、配置和测试文件。测试仅统计 <code>test_*.py</code>。</div>
         <div class="size-bars">
           <div class="bar-row">
-            <span><strong>核心引擎</strong>（8 文件）</span>
-            <div class="bar-track"><div class="bar-fill" style="width:36.6%;background:#2563eb;"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums;">382 行</span>
+            <span><strong>核心引擎</strong></span>
+            <div class="bar-track"><div class="bar-fill" style="width:61.54%;background:#2563eb;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">8 个文件</span>
           </div>
           <div class="bar-row">
-            <span><strong>模型适配器</strong>（1 文件）</span>
-            <div class="bar-track"><div class="bar-fill" style="width:10.0%;background:#059669;"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums;">104 行</span>
+            <span><strong>模型适配器</strong></span>
+            <div class="bar-track"><div class="bar-fill" style="width:15.38%;background:#059669;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">2 个文件</span>
           </div>
           <div class="bar-row">
-            <span><strong>8 个 Benchmark</strong>（8 文件）</span>
-            <div class="bar-track"><div class="bar-fill" style="width:84.9%;background:#7c3aed;"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums;">886 行</span>
+            <span><strong>评测基准</strong></span>
+            <div class="bar-track"><div class="bar-fill" style="width:61.54%;background:#7c3aed;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">8 个文件</span>
           </div>
           <div class="bar-row">
-            <span><strong>官方解析与提示词</strong>（6 文件）</span>
-            <div class="bar-track"><div class="bar-fill" style="width:100%;background:#64748b;"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums;">1,044 行</span>
+            <span><strong>官方解析器与提示词</strong></span>
+            <div class="bar-track"><div class="bar-fill" style="width:46.15%;background:#64748b;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">6 个文件</span>
           </div>
           <div class="bar-row">
-            <span><strong>YAML 配置</strong>（12 文件）</span>
-            <div class="bar-track"><div class="bar-fill" style="width:7.95%;background:#d97706;"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums;">83 行</span>
+            <span><strong>YAML 配置</strong></span>
+            <div class="bar-track"><div class="bar-fill" style="width:100%;background:#d97706;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">13 个文件</span>
+          </div>
+          <div class="bar-row">
+            <span><strong>单元测试</strong></span>
+            <div class="bar-track"><div class="bar-fill" style="width:53.85%;background:#0d9488;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">7 个文件</span>
           </div>
         </div>
       </div>
@@ -777,7 +787,7 @@
           <article class="sub-box bench-card" data-cat="motion">
             <div class="bench-head">
               <h3>1. QuantiPhy-val</h3>
-              <span class="tag tag-blue">154 行 · 最多 5 次调用/题</span>
+              <span class="tag tag-blue">每题最多生成 5 次</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/quantiphy-uniform16/</code></span>
@@ -794,7 +804,7 @@
           <article class="sub-box bench-card" data-cat="reasoning">
             <div class="bench-head">
               <h3>2. IntPhys 2 Main</h3>
-              <span class="tag tag-blue">142 行 · 固定 6 次调用/题</span>
+              <span class="tag tag-blue">每题生成 6 次</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/intphys2/</code></span>
@@ -811,7 +821,7 @@
           <article class="sub-box bench-card" data-cat="spatial">
             <div class="bench-head">
               <h3>3. ERQA</h3>
-              <span class="tag tag-purple">82 行 · 单次调用</span>
+              <span class="tag tag-purple">每题生成 1 次</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/erqa/</code></span>
@@ -828,7 +838,7 @@
           <article class="sub-box bench-card" data-cat="reasoning">
             <div class="bench-head">
               <h3>4. PAI-Bench-U</h3>
-              <span class="tag tag-blue">80 行 · 单次调用</span>
+              <span class="tag tag-blue">每题生成 1 次</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/paibench_u/</code></span>
@@ -845,7 +855,7 @@
           <article class="sub-box bench-card" data-cat="spatial">
             <div class="bench-head">
               <h3>5. MindCube (Raw-QA)</h3>
-              <span class="tag tag-purple">84 行 · 单次调用</span>
+              <span class="tag tag-purple">每题生成 1 次</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/mindcube/</code></span>
@@ -862,7 +872,7 @@
           <article class="sub-box bench-card" data-cat="general">
             <div class="bench-head">
               <h3>6. MMMU Validation</h3>
-              <span class="tag tag-green">101 行 · 单次调用</span>
+              <span class="tag tag-green">每题生成 1 次</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/mmmu/</code></span>
@@ -879,7 +889,7 @@
           <article class="sub-box bench-card" data-cat="general">
             <div class="bench-head">
               <h3>7. MME</h3>
-              <span class="tag tag-green">105 行 · 单次调用</span>
+              <span class="tag tag-green">每题生成 1 次</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/mme/</code></span>
@@ -896,7 +906,7 @@
           <article class="sub-box bench-card" data-cat="reasoning">
             <div class="bench-head">
               <h3>8. LingoQA Evaluation</h3>
-              <span class="tag tag-amber">122 行 · GPU_SCORER = True</span>
+              <span class="tag tag-amber">每题生成 1 次 · GPU 评分</span>
             </div>
             <div class="bench-sub">
               <span>数据：<code>data/lingoqa/</code></span>
@@ -905,7 +915,7 @@
             <ul class="bench-list">
               <li><strong>输入：</strong>原序 5 帧图 + 原题（官方 2 条参考答案合并为 1 题）。</li>
               <li><strong>推理：</strong><code>predict_once</code>（排在 <code>full.yaml</code> 末尾，预测暂存于内存）。</li>
-              <li><strong>评分器：</strong><code>model.close()</code> 之后加载本地 <code>Lingo-Judge</code>，对双参考取最大 logit，严格 <code>&gt; 0</code> 判对。</li>
+              <li><strong>评分器：</strong>评测模型释放后，<code>Lingo-Judge</code> 每批最多评 32 题。每题取两条参考答案对应的较大 logit，大于 0 时判对。</li>
               <li><strong>指标：</strong><code>lingo_judge_accuracy</code>。</li>
             </ul>
           </article>
@@ -914,7 +924,7 @@
 
       <!-- Model adapter & data contracts -->
       <div class="card">
-        <div class="card-label"><span class="tag tag-green">模型适配器示例</span> <code>models/qwen3_vl.py</code> 的执行过程</div>
+        <div class="card-label"><span class="tag tag-green">Transformers</span> <code>models/qwen3_vl.py</code> 的执行过程</div>
         <div class="step-grid">
           <div class="step-card">
             <span class="step-num">Step 1 · __init__(config)</span>
@@ -930,6 +940,27 @@
             <span class="step-num">Step 3 · close()</span>
             <h4>释放 GPU 显存</h4>
             <p>所有基准的预测完成后，各进程释放模型与处理器。主进程随后执行需要 GPU 的评分任务。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-label"><span class="tag tag-green">vLLM 离线推理</span> <code>models/qwen3_vl_vllm.py</code> 的执行过程</div>
+        <div class="step-grid">
+          <div class="step-card">
+            <span class="step-num">Step 1 · 加载模型</span>
+            <h4>每张卡一份权重</h4>
+            <p><code>configs/models/vllm.yaml</code> 选择 <code>qwen3_vl_vllm</code> 适配器。引擎在本机加载 Qwen3-VL-4B-Instruct 的完整权重，可用 <code>--adapter</code> 挂载 LoRA。</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">Step 2 · 按题提交请求</span>
+            <h4>保留各基准的生成规则</h4>
+            <p>CPU 线程按题调用 <code>predict()</code>。IntPhys 2 每段视频仍生成六份回答，QuantiPhy 仍按数值解析结果决定是否重试。引擎将不同题目的请求合并处理。</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">Step 3 · 汇总预测</span>
+            <h4>按原题序统一评分</h4>
+            <p>每项基准的预测完成后，主进程按原题序汇总所有回答，复用该基准的评分函数。需要 GPU 的评分任务留到引擎释放后执行。</p>
           </div>
         </div>
       </div>
@@ -959,7 +990,7 @@
 }</pre>
           </div>
           <div>
-            <div class="code-bar"><span>2. 单条与批量生成</span></div>
+            <div class="code-bar"><span>2. Transformers 单条与批量生成</span></div>
             <pre>generation = {
     "max_new_tokens": 32,
     "do_sample": False,
@@ -1008,7 +1039,7 @@ answers: list[str] = model.generate_batch(
       <!-- Tab 1 -->
       <div class="pane active" id="pane-run">
         <div class="code-block">
-          <div class="code-bar"><span>环境安装（Python 3.11 及以上）</span><button class="copy-btn" data-copy="c-install">复制</button></div>
+          <div class="code-bar"><span>安装 Transformers 评测环境（Python 3.11 及以上）</span><button class="copy-btn" data-copy="c-install">复制</button></div>
           <pre id="c-install">cd ~/code/vlm-phys-eval
 python3 -m venv .venv
 source .venv/bin/activate
@@ -1039,7 +1070,22 @@ CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --output outputs/subset.json</pre>
         </div>
 
-        <p>每次评测只需启动一条命令。程序默认使用本机所有可见 GPU，可以用 <code>CUDA_VISIBLE_DEVICES</code> 选择其中几张。每张卡都需要容纳完整模型和本批次的输入。多图题或长视频占用的显存较多时，可调小 <code>--batch-size</code>。</p>
+        <div class="code-block">
+          <div class="code-bar"><span>安装可选依赖 vLLM 0.35.0 并在本机离线评测</span><button class="copy-btn" data-copy="c-vllm">复制</button></div>
+          <pre id="c-vllm"># 在项目根目录激活虚拟环境后执行
+python3 -m pip install uv
+uv pip install -e '.[vllm]'
+
+# Qwen3-VL-4B-Instruct 基础模型
+vlm-phys-eval --model configs/models/vllm.yaml \
+  --batch-size 16 --output outputs/base-vllm.json
+
+# 在同一基础模型上加载 LoRA
+vlm-phys-eval --model configs/models/vllm.yaml \
+  --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-vLLM \
+  --output outputs/mjcf-full-vllm.json</pre>
+        </div>
+        <p>每次评测只需启动一条命令。程序默认使用本机所有可见 GPU，可以用 <code>CUDA_VISIBLE_DEVICES</code> 选择其中几张。每张卡都需要容纳完整模型和本批次的输入。多图题或长视频占用的显存较多时，可调小 <code>--batch-size</code>。切换引擎时使用独立的输出文件。</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>参数</th><th>必填</th><th>说明</th></tr></thead>
@@ -1050,7 +1096,7 @@ CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
               <tr><td><code>--bench</code></td><td>否</td><td>选择单个 benchmark，可重复传入多项</td></tr>
               <tr><td><code>--adapter</code></td><td>否</td><td>覆盖配置中的 <code>adapter_path</code> 并自动追加目录名到 <code>model.name</code></td></tr>
               <tr><td><code>--name</code></td><td>否</td><td>显式指定记录在结果文件中的模型名</td></tr>
-              <tr><td><code>--batch-size</code></td><td>否</td><td>每张卡每批最多处理的样本数，默认为 1。</td></tr>
+              <tr><td><code>--batch-size</code></td><td>否</td><td>Transformers 用它设置每张卡每批处理的样本数上限，默认为 1。vLLM 用它设置每张卡同时处理的序列数上限（<code>max_num_seqs</code>），默认为 16。</td></tr>
               <tr><td><code>--limit</code></td><td>否</td><td>仅用于调试，在分配任务前从每个基准取前 N 题。与全量评测分开保存，不导入看板。</td></tr>
             </tbody>
           </table>
@@ -1190,7 +1236,7 @@ dtype: bfloat16</pre>
 
 <script>
 const NODES = [
-  { group: "核心引擎（382 行）", name: "cli.py", path: "src/vlm_phys_eval/cli.py", lines: "28 行", tag: "入口", cls: "tag-blue",
+  { group: "核心引擎", name: "cli.py", path: "src/vlm_phys_eval/cli.py", tag: "入口", cls: "tag-blue",
     desc: "命令行入口 vlm-phys-eval。解析参数、加载配置、处理 --adapter / --name 覆盖并调用 runner.evaluate()。",
     apis: ["main()"],
     does: [
@@ -1201,18 +1247,18 @@ const NODES = [
     ],
     calls: "调用 config.py、runner.py；由 pyproject.toml 注册为 CLI 命令 vlm-phys-eval"
   },
-  { group: "核心引擎（382 行）", name: "runner.py", path: "src/vlm_phys_eval/runner.py", lines: "141 行", tag: "主流程", cls: "tag-blue",
-    desc: "按基准依次执行评测，在可见 GPU 之间分配批次，汇总预测并保存评分结果。",
-    apis: ["evaluate(suite, model_config, output_path=None, limit=None, *, batch_size=1)", "_score(module, benchmark, samples, predictions)"],
+  { group: "核心引擎", name: "runner.py", path: "src/vlm_phys_eval/runner.py", tag: "主流程", cls: "tag-blue",
+    desc: "按基准依次执行评测，根据所选引擎分配任务，汇总预测并保存评分结果。",
+    apis: ["evaluate(suite, model_config, output_path=None, limit=None, *, batch_size=None)", "_score(module, benchmark, samples, predictions)"],
     does: [
       "续跑前检查评测范围和 --limit 是否一致，跳过已有结果的基准",
       "加载模型前遍历待跑项，确认 samples.jsonl 存在，缺失直接抛 FileNotFoundError",
-      "每张 GPU 保留一份模型，空闲时领取当前基准的下一批样本",
+      "Transformers 按批次分配样本。使用 vLLM 时，CPU 线程按题并发调用 predict()，由引擎分配生成请求",
       "主进程按原题序汇总预测并统一评分。GPU_SCORER=True 的基准在所有评测模型释放后评分"
     ],
     calls: "调用 registry.py、data.py；被 cli.py 与 test_runner.py 调用"
   },
-  { group: "核心引擎（382 行）", name: "training.py", path: "src/vlm_phys_eval/training.py", lines: "43 行", tag: "训练记录", cls: "tag-blue",
+  { group: "核心引擎", name: "training.py", path: "src/vlm_phys_eval/training.py", tag: "训练记录", cls: "tag-blue",
     desc: "从 LoRA 权重目录的父目录读取训练时的配置和样本数。",
     apis: ["checkpoint_training(checkpoint)"],
     does: [
@@ -1221,7 +1267,7 @@ const NODES = [
     ],
     calls: "被 runner.py 调用"
   },
-  { group: "核心引擎（382 行）", name: "config.py", path: "src/vlm_phys_eval/config.py", lines: "33 行", tag: "配置", cls: "tag-blue",
+  { group: "核心引擎", name: "config.py", path: "src/vlm_phys_eval/config.py", tag: "配置", cls: "tag-blue",
     desc: "YAML 读取器与路径解析器。递归展开环境变量与 ~，并按套件文件位置解析数据与输出路径。",
     apis: ["expand_environment(value)", "read_config(path)", "load_suite(path, names=None)"],
     does: [
@@ -1232,17 +1278,17 @@ const NODES = [
     ],
     calls: "被 cli.py 与 test_runner.py 调用"
   },
-  { group: "核心引擎（382 行）", name: "registry.py", path: "src/vlm_phys_eval/registry.py", lines: "13 行", tag: "路由", cls: "tag-blue",
+  { group: "核心引擎", name: "registry.py", path: "src/vlm_phys_eval/registry.py", tag: "模块加载", cls: "tag-blue",
     desc: "动态模块加载器，按名称导入 benchmark 模块或按 'module:Class' 实例化模型适配器。",
     apis: ["benchmark(name)", "model(config)"],
     does: [
       "benchmark(name) 动态导入 vlm_phys_eval.benchmarks.<name>",
-      "model(config) 查找 MODELS 别名（qwen3_vl）或直接拆分 module:Class 实例化",
+      "model(config) 按 qwen3_vl、qwen3_vl_vllm 或 module:Class 选择并实例化模型适配器",
       "新增 benchmark 或模型适配器无需修改 runner.py"
     ],
     calls: "被 runner.py 调用"
   },
-  { group: "核心引擎（382 行）", name: "common.py", path: "src/vlm_phys_eval/common.py", lines: "31 行", tag: "公共函数", cls: "tag-blue",
+  { group: "核心引擎", name: "common.py", path: "src/vlm_phys_eval/common.py", tag: "公共函数", cls: "tag-blue",
     desc: "各基准共用的预测和指标计算函数。",
     apis: ["predict_once(sample, model, config)", "generate_batch(model, conversations, config)", "metric(name, value, n, group='overall', unit='percent')", "accuracy_metrics(rows, groups=())"],
     does: [
@@ -1252,7 +1298,7 @@ const NODES = [
     ],
     calls: "被 8 个 benchmarks/*.py 复用"
   },
-  { group: "核心引擎（382 行）", name: "data.py", path: "src/vlm_phys_eval/data.py", lines: "58 行", tag: "文件与下载", cls: "tag-blue",
+  { group: "核心引擎", name: "data.py", path: "src/vlm_phys_eval/data.py", tag: "文件与下载", cls: "tag-blue",
     desc: "零模型依赖的 JSON/JSONL 读写以及数据下载解压辅助函数。",
     apis: ["read_jsonl(path)", "write_jsonl(path, records)", "write_json(path, value)", "download(url, dst)", "hf_snapshot(...)", "extract(archive, dst)"],
     does: [
@@ -1262,7 +1308,7 @@ const NODES = [
     ],
     calls: "被 runner.py 和 benchmarks/*.py 调用"
   },
-  { group: "核心引擎（382 行）", name: "media.py", path: "src/vlm_phys_eval/media.py", lines: "35 行", tag: "视频抽帧", cls: "tag-blue",
+  { group: "核心引擎", name: "media.py", path: "src/vlm_phys_eval/media.py", tag: "视频抽帧", cls: "tag-blue",
     desc: "统一的视频抽帧实现，独立于具体模型处理器。",
     apis: ["frame_indices(total, fps, sampling) -> (indices, count)", "read_video(block) -> (frames, metadata, before_cap)"],
     does: [
@@ -1272,8 +1318,8 @@ const NODES = [
     ],
     calls: "被 models/qwen3_vl.py 与新增视频模型适配器调用"
   },
-  { group: "模型适配层（104 行）", name: "models/qwen3_vl.py", path: "src/vlm_phys_eval/models/qwen3_vl.py", lines: "104 行", tag: "模型适配器", cls: "tag-green",
-    desc: "Qwen3-VL 模型接入实现，支持 Base / Merged / PEFT LoRA。",
+  { group: "模型适配器", name: "models/qwen3_vl.py", path: "src/vlm_phys_eval/models/qwen3_vl.py", tag: "Transformers", cls: "tag-green",
+    desc: "使用 Transformers 加载 Qwen3-VL，支持 Base / Merged / PEFT LoRA。",
     apis: ["Model.__init__(config)", "Model.generate(messages, generation) -> str", "Model.generate_batch(conversations, generation) -> list[str]", "Model.close()"],
     does: [
       "加载 Qwen3-VL 权重与处理器，按需加载 PeftModel 适配器",
@@ -1282,17 +1328,27 @@ const NODES = [
     ],
     calls: "调用 media.py；由 registry.model() 实例化"
   },
-  { group: "Benchmark 与官方解析（1,930 行）", name: "benchmarks/*.py", path: "src/vlm_phys_eval/benchmarks/*.py", lines: "886 行 / 8 文件", tag: "评测协议", cls: "tag-purple",
+  { group: "模型适配器", name: "models/qwen3_vl_vllm.py", path: "src/vlm_phys_eval/models/qwen3_vl_vllm.py", tag: "vLLM", cls: "tag-green",
+    desc: "通过 vLLM 在本机离线评测 Qwen3-VL，支持完整模型权重与 LoRA。",
+    apis: ["Model.__init__(config)", "Model.generate(messages, generation) -> str", "Model.close()"],
+    does: [
+      "按可见 GPU 数量设置 data_parallel_size，每张卡加载一份完整模型",
+      "通过 max_num_seqs 控制单卡并发序列数，由引擎对各题的生成请求进行连续批处理",
+      "全部基准完成预测后释放引擎"
+    ],
+    calls: "由 configs/models/vllm.yaml 中的 qwen3_vl_vllm 指定"
+  },
+  { group: "评测基准与官方解析器", name: "benchmarks/*.py", path: "src/vlm_phys_eval/benchmarks/*.py", files: 8, tag: "评测协议", cls: "tag-purple",
     desc: "8 个独立评测模块，各自持有数据整理、提示词、抽帧规则、官方解析和指标定义。",
     apis: ["prepare(config, destination)", "predict(sample, model, config)", "predict_batch(samples, model, config)", "score(samples, predictions, config)", "GPU_SCORER（仅 lingoqa）"],
     does: [
-      "QuantiPhy 与 IntPhys 2 在 predict_batch() 中保留各自的重试和多轮生成规则。其余六项用 predict_once 处理单条输入，批量推理时调用 generate_batch()",
+      "vLLM 使用各基准的单题 predict()。Transformers 批量推理时，QuantiPhy 与 IntPhys 2 通过 predict_batch() 保留重试和多轮生成规则，其余六项直接调用 generate_batch()",
       "score() 接收对齐的 (samples, predictions) 并返回含 metrics 与官方附加汇总的字典",
       "prepare() 保留用于新环境离线整理原始数据集"
     ],
     calls: "调用 common.py、data.py、vendor/*；由 runner.py 驱动"
   },
-  { group: "Benchmark 与官方解析（1,930 行）", name: "vendor/*", path: "src/vlm_phys_eval/vendor/*", lines: "1,044 行 / 6 文件", tag: "官方原样代码", cls: "tag-slate",
+  { group: "评测基准与官方解析器", name: "vendor/*", path: "src/vlm_phys_eval/vendor/*", files: 6, tag: "官方解析器与提示词", cls: "tag-slate",
     desc: "运行时直接调用的 5 个上游官方解析器与 1 个 MMMU 提示词 YAML。",
     apis: ["quantiphy_parser.py", "paibench_u_parser.py + lmms_mcq_extract.py", "mindcube_answer.py", "mmmu_eval.py + mmmu_prompt.yaml"],
     does: [
@@ -1301,21 +1357,22 @@ const NODES = [
     ],
     calls: "仅被对应的 benchmark 模块导入"
   },
-  { group: "配置与测试", name: "configs/*", path: "configs/{full,benchmarks/*,models/*}.yaml", lines: "83 行 / 12 文件", tag: "配置", cls: "tag-amber",
+  { group: "配置与测试", name: "configs/*", path: "configs/{full,benchmarks/*,models/*}.yaml", files: 13, tag: "配置", cls: "tag-amber",
     desc: "套件、单 benchmark 生成参数与模型权重路径配置。",
-    apis: ["configs/full.yaml", "configs/benchmarks/*.yaml（8 文件）", "configs/models/{base,finetuned,merged.example}.yaml"],
+    apis: ["configs/full.yaml", "configs/benchmarks/*.yaml（8 个文件）", "configs/models/{base,finetuned,merged.example,vllm}.yaml"],
     does: [
       "full.yaml 定义 8 项顺序（lingoqa 排最后）与默认 data_root / output_root / score_seed",
-      "benchmark YAML 每个 5–11 行，只保留协议名、生成参数与必要覆盖字段",
+      "各基准的 YAML 配置定义评测协议、生成参数与数据目录",
       "model YAML 描述权重路径、adapter 类路径与设备映射"
     ],
     calls: "由 config.py 读取"
   },
-  { group: "配置与测试", name: "tests/*", path: "tests/test_*.py + tests/fixtures/*", lines: "6 个测试文件", tag: "测试", cls: "tag-slate",
+  { group: "配置与测试", name: "tests/test_*.py", path: "tests/test_*.py", files: 7, tag: "单元测试", cls: "tag-slate",
     desc: "覆盖主流程与官方评分回归的单元测试集。",
-    apis: ["test_runner.py", "test_qwen3_vl.py", "test_training.py", "test_numeric_general.py", "test_spatial_benchmarks.py", "test_video_benchmarks.py"],
+    apis: ["test_runner.py", "test_qwen3_vl.py", "test_vllm.py", "test_training.py", "test_numeric_general.py", "test_spatial_benchmarks.py", "test_video_benchmarks.py"],
     does: [
       "测试多进程任务分配、批量推理、按题序评分、断点续评和延后执行 GPU 评分",
+      "用模拟的 vLLM 引擎测试并发请求、LoRA 加载、视频帧复用与数值题重试",
       "用 tests/fixtures/ 中的官方评估脚本和已发布输出做全量分数对照"
     ],
     calls: ".venv/bin/python -m unittest discover -s tests -v"
@@ -1332,7 +1389,7 @@ function initTree() {
       html += `<div class="tree-sec">${lastGroup}</div>`;
     }
     html += `<button class="tree-btn${i === 1 ? " active" : ""}" data-i="${i}">
-      <span>${n.name}</span><span class="tree-meta">${n.lines}</span>
+      <span>${n.name}</span><span class="tree-meta">${n.files ? n.files + " 个文件" : n.tag}</span>
     </button>`;
   });
   tree.innerHTML = html;
@@ -1351,7 +1408,7 @@ function showNode(i) {
   document.getElementById("detail").innerHTML = `
     <div class="detail-top">
       <div class="detail-path">${n.path}</div>
-      <div><span class="tag ${n.cls}">${n.tag}</span> <span class="tag tag-slate">${n.lines}</span></div>
+      <div><span class="tag ${n.cls}">${n.tag}</span></div>
     </div>
     <p style="margin:0 0 16px;color:var(--ink-2);">${n.desc}</p>
     <div class="grid-2" style="margin-bottom:14px;">

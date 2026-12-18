@@ -14,7 +14,8 @@ def main():
     parser.add_argument("--name", help="Override the model name recorded in the result file")
     parser.add_argument("--output", help="Result JSON file path (default: <output_root>/<model>.json)")
     parser.add_argument("--limit", type=int, help="First N samples per benchmark, for smoke testing")
-    parser.add_argument("--batch-size", type=int, default=1, help="Maximum samples per GPU per batch")
+    parser.add_argument("--batch-size", type=int,
+                        help="Per GPU: Transformers batch size (default 1) or vLLM max sequences (default 16)")
     args = parser.parse_args()
 
     suite = load_suite(args.suite, args.bench)

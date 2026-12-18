@@ -7,9 +7,34 @@ from copy import deepcopy
 from ..media import read_video
 
 
-def _prepare_video(block):
+def prepare_chat(processor, messages):
+    chat, images, videos = [], [], []
+    for message in messages:
+        content = []
+        for block in message["content"]:
+            kind = block["type"]
+            if kind == "text":
+                content.append(block)
+            else:
+                content.append({"type": kind, kind: block["path"]})
+                if kind == "image":
+                    images.append(block)
+                elif kind == "video":
+                    videos.append(block)
+        chat.append({"role": message["role"], "content": content})
+    text = processor.apply_chat_template(chat, tokenize=False, add_generation_prompt=True)
+    return text, images, videos
+
+
+def prepare_image(block):
+    from qwen_vl_utils import fetch_image
+
+    size = {key: block[key] for key in ("min_pixels", "max_pixels") if key in block}
+    return fetch_image({"image": block["path"], **size}, image_patch_size=16)
+
+
+def prepare_video(block):
     import numpy as np
-    import torch
     from qwen_vl_utils import fetch_image
 
     frames, metadata, before_cap = read_video(block)
@@ -22,7 +47,7 @@ def _prepare_video(block):
     resized = [fetch_image({
         "image": frame, "min_pixels": min_pixels, "max_pixels": max_pixels,
     }, image_patch_size=16) for frame in frames]
-    return torch.from_numpy(np.stack(resized)).permute(0, 3, 1, 2), metadata
+    return np.stack(resized), metadata
 
 
 class Model:
@@ -51,37 +76,24 @@ class Model:
 
     def generate_batch(self, conversations, generation):
         import torch
-        from qwen_vl_utils import fetch_image
 
         texts, images, video_blocks = [], [], []
         for messages in conversations:
-            chat = []
-            for message in messages:
-                content = []
-                for block in message["content"]:
-                    kind = block["type"]
-                    if kind == "text":
-                        content.append(block)
-                        continue
-                    content.append({"type": kind, kind: block["path"]})
-                    if kind == "image":
-                        images.append(self._media_pool.submit(fetch_image, {"image": block["path"], **{
-                            key: block[key] for key in ("min_pixels", "max_pixels") if key in block
-                        }}, image_patch_size=16))
-                    elif kind == "video":
-                        video_blocks.append(block)
-                chat.append({"role": message["role"], "content": content})
-            texts.append(self.processor.apply_chat_template(chat, tokenize=False, add_generation_prompt=True))
+            text, image_blocks, videos = prepare_chat(self.processor, messages)
+            texts.append(text)
+            images.extend(self._media_pool.submit(prepare_image, block) for block in image_blocks)
+            video_blocks.extend(videos)
 
         # IntPhys 2 reuses the same video batch for all six generations.
         if video_blocks != self._video_blocks:
-            self._videos = list(self._media_pool.map(_prepare_video, video_blocks))
+            self._videos = list(self._media_pool.map(prepare_video, video_blocks))
             self._video_blocks = video_blocks
         media_inputs = {}
         if images:
             media_inputs["images"] = [image.result() for image in images]
         if self._videos:
-            media_inputs.update(videos=[v for v, _ in self._videos], do_sample_frames=False,
+            media_inputs.update(videos=[torch.from_numpy(v).permute(0, 3, 1, 2) for v, _ in self._videos],
+                                do_sample_frames=False,
                                 video_metadata=[deepcopy(m) for _, m in self._videos])
         inputs = self.processor(text=texts, padding=True, return_tensors="pt", do_resize=False, **media_inputs)
         for key in ("pixel_values", "pixel_values_videos"):

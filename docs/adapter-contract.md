@@ -10,10 +10,14 @@
 
 ## Model Adapter（`src/vlm_phys_eval/models/<name>.py`）
 
-单卡时程序在当前进程中加载模型。多卡时程序通过 `spawn` 启动子进程，每个子进程在加载模型前设置自己的 `CUDA_VISIBLE_DEVICES`，进程内的 GPU 编号为 0。模型在各基准间复用。
+模型在各基准间复用。Transformers 单卡时在当前进程中加载模型。多卡时程序通过 `spawn` 启动子进程，每个子进程在加载模型前设置自己的 `CUDA_VISIBLE_DEVICES`，进程内的 GPU 编号为 0。
+
+`qwen3_vl_vllm` 在一个异步引擎中使用 vLLM 原生数据并行。`runner` 根据可见 GPU 数设置 `data_parallel_size`，根据 `--batch-size` 设置每张卡的 `max_num_seqs`。各 CPU 线程调用基准的单题 `predict`，通过 `generate` 独立提交请求。引擎执行连续批处理，主进程按样本原始下标保存返回值。
+
+两个 Qwen3-VL 适配器共用 `prepare_chat`、`prepare_image` 和 `prepare_video`。vLLM 收到预先缩放的 RGB 帧、原始帧索引和帧率，关闭二次抽帧和缩放。它通过包含路径和采样参数的媒体标识复用多模态处理结果，并启用前缀缓存。当前八项基准均使用贪心解码，vLLM 使用 `temperature=0`，将 `max_new_tokens` 原样传给 `max_tokens`。
 
 - `Model(config)` 加载当前进程的模型，`close()` 释放模型与相关资源。
-- `generate(messages, generation) -> str` 处理一条对话。启用批量推理时还需实现 `generate_batch(conversations, generation) -> list[str]`，其中 `conversations` 是多条 `messages` 组成的列表，回答顺序与输入一致。最后一批可能只有一条样本。
+- `generate(messages, generation) -> str` 处理一条对话。使用固定批次时还需实现 `generate_batch(conversations, generation) -> list[str]`，其中 `conversations` 是多条 `messages` 组成的列表，回答顺序与输入一致。最后一批可能只有一条样本。
 
 - `messages` 为有序角色与内容块列表，块类型为 `{"type": "text", "text": ...}`、`{"type": "image", "path": ...}` 或 `{"type": "video", "path": ..., "sampling": {...}}`。
 - 视频块调用 `vlm_phys_eval.media.read_video(block)` 按协议抽帧，不在模型侧二次抽帧。
