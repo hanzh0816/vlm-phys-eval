@@ -6,21 +6,56 @@
 
 ## 使用
 
-使用 Python 3.11 或更高版本创建虚拟环境。默认安装包含模型推理、数据准备、评分和测试所需的依赖。
+以下命令在项目根目录执行。按所用推理引擎选择 vLLM 或 Transformers 的安装方式。两种环境都包含数据准备、评分和测试所需的依赖。
 
-```bash
-cd ~/code/vlm-phys-eval
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install -e .
-```
-
-在评测机器上准备模型和数据。`configs/models/base.yaml` 和 `configs/models/finetuned.yaml` 默认从 `~/models/Qwen3-VL-4B-Instruct/` 加载基础模型。后者还从 `~/models/MJCF-Full/checkpoint-190/` 加载 LoRA。`~` 代表当前用户的主目录。若权重放在其他位置，修改所用 YAML 中的 `model_path` 和 `adapter_path`，或用 `--adapter` 指定 LoRA 目录。
+`configs/models/vllm.yaml`、`base.yaml` 和 `finetuned.yaml` 默认从 `~/models/Qwen3-VL-4B-Instruct/` 加载基础模型。`finetuned.yaml` 还从 `~/models/MJCF-Full/checkpoint-190/` 加载 LoRA。若权重放在其他位置，修改所用 YAML 中的 `model_path` 和 `adapter_path`，或用 `--adapter` 指定 LoRA 目录。
 
 评测前需要准备好所选基准的 `data/<bench>/samples.jsonl`。具体步骤见[安装与数据准备](docs/server-setup.html)。
 
+### vLLM 离线并行推理
+
+安装 [vLLM 0.19.0](https://docs.vllm.ai/en/v0.19.0/getting_started/installation/gpu/) 的评测环境。以下命令为 PyTorch 2.10.0 选择 CUDA 12.8 构建。已有对应环境时可直接运行评测，无需启动推理服务。
+
 ```bash
-# 小样本检查，每个 benchmark 前 2 个问题
+python3.11 -m venv .venv-vllm
+source .venv-vllm/bin/activate
+python3 -m pip install uv
+uv pip install --torch-backend=cu128 -e '.[vllm]'
+```
+
+按可用卡号修改 `CUDA_VISIBLE_DEVICES`。省略 `--bench` 和 `--limit` 即可运行八项全量评测。
+
+```bash
+# 可选，在四张卡上试跑 MME 前 128 题
+CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
+  --model configs/models/vllm.yaml --bench mme --limit 128 \
+  --output outputs/smoke-mme-uni.json
+
+# 四卡评测基础模型，默认每卡最多同时调度 4 条序列
+CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
+  --model configs/models/vllm.yaml --output outputs/base-uni.json
+
+# 八卡评测同一份 LoRA
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
+  --model configs/models/vllm.yaml --batch-size 4 \
+  --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-190 \
+  --output outputs/mjcf-full-190-uni.json
+```
+
+选择分配给本次评测的 GPU。程序按可见卡数设置原生数据并行（DP），每张卡加载一份完整模型（TP=PP=1）。`distributed_executor_backend: uni` 让每个副本的 EngineCore 直接执行推理，省去额外的 GPU worker 子进程。CPU 线程并发准备媒体并按题提交请求，vLLM 动态分配请求，各卡独立执行连续批处理。
+
+`--batch-size` 指定每卡同时调度的序列数上限，默认 4。四卡合计上限为 16 条，八卡为 32 条。`data_parallel_size` 和 `max_num_seqs` 由程序传入，请勿在 YAML 的 `vllm` 下重复填写。
+
+[默认配置](configs/models/vllm.yaml) 使用 BF16、eager 执行和 `TORCH_SDPA` 视觉注意力，显存预算为每张卡总显存的 50%，关闭前缀缓存。`max_num_batched_tokens: 2048` 限制每卡每个调度步骤处理的 token 总数。每题的生成上限仍由基准的 `max_new_tokens` 决定，包括 QuantiPhy 的 100,000 token。两种引擎共用对话模板、媒体顺序、抽帧和缩放代码，均使用贪心解码。
+
+### Transformers 批量推理
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -e .
+
+# 每个基准的前 2 题
 CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml \
   --limit 2 --output outputs/smoke-base.json
@@ -39,26 +74,6 @@ vlm-phys-eval \
 
 MJCF-Full 使用 Pilot 训练集的 24,240 个视角，经过 190 次参数更新，学习根据 RGB-D 图像生成静态 MJCF。评测已合并的权重时，参考 `configs/models/merged.example.yaml`。用 `--name` 指定结果中的模型名。
 
-### vLLM 离线并行推理
-
-在项目根目录安装可选依赖。`configs/models/vllm.yaml` 默认加载同一份 Qwen3-VL-4B-Instruct 基础权重，可用 `--adapter` 指定 LoRA。评测程序直接调用本机的 vLLM 引擎，无需启动服务。
-
-```bash
-python3 -m pip install -e '.[vllm]'
-
-# 在八张卡上评测一个模型，省略 --adapter 即可评测基础模型
-CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
-  --model configs/models/vllm.yaml --batch-size 16 \
-  --adapter ~/models/MJCF-Full/checkpoint-190 \
-  --output outputs/mjcf-full-190-vllm.json
-```
-
-vLLM 在每张可见 GPU 上加载一份完整模型，通过数据并行分配请求。CPU 线程并发准备媒体并按题提交请求。每张卡独立执行连续批处理，一条序列完成后就能加入下一条。`--batch-size` 指定每张卡同时调度的序列数上限（`max_num_seqs`），默认 16。八张卡合计最多同时调度 128 条，实际并发量取决于输入长度和可用显存。
-
-模型配置中的 `max_num_batched_tokens` 限制每张卡每个调度步骤处理的 token 总数。每题的输出上限仍由各基准的 `max_new_tokens` 决定。默认使用模型原有的上下文长度，保留 QuantiPhy 的 100,000 token 生成上限。两种引擎共用对话模板、媒体顺序、抽帧和缩放代码，均使用 BF16 和贪心解码。切换引擎时使用独立的结果文件。
-
-### Transformers 批量推理
-
 用 `CUDA_VISIBLE_DEVICES` 指定可见 GPU，例如 `0,2,5`。只选一张卡时，程序在当前进程中推理。选择多张卡时，程序为每张卡启动一个进程，各自加载一份完整模型，跨基准复用。每个进程完成一批后就领取下一批。
 
 `--batch-size` 指定每张卡每批最多处理的样本数，默认为 1。设为 1 时仍可使用多张卡。批量推理时，程序将图片数量相近的题目排在一起。实际显存占用还取决于分辨率、视频帧数和回答长度。需要为不同基准设置不同批量时，可分次使用 `--bench`，将同一模型的结果写入同一个 `--output`。
@@ -71,7 +86,9 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
 
 使用 `--bench quantiphy --bench mme` 可以只跑 QuantiPhy 和 MME，每项仍覆盖完整评测集。`--limit` 只用于调试，结果单独保存，不导入看板。若更改了 `--limit` 或切换到全量评测，请另选 `--output` 文件。
 
-每完成一项，程序就把指标写入结果文件。中断后用相同的模型和输出路径重跑，程序会跳过已完成的项目。更换检查点或迁移到其他机器后，如果 LoRA 的绝对路径发生变化，请用 `--output` 指定新的结果文件。LingoQA 在 VLM 释放显存后调用 Lingo-Judge，每批最多处理 32 题，分别取每题两条参考答案的最大 logit。
+八项中只有 LingoQA 需要 GPU 评分。所有基准完成推理并释放评测模型后，Lingo-Judge 复用第一张可见 GPU（`cuda:0`），无需预留显卡。它每批最多处理 32 题，分别取每题两条参考答案的最大 logit。
+
+每完成一项评分，程序就把指标写入结果文件。中断后重跑同一命令，已写入的基准会跳过，未完成的基准从头评测。更换模型、推理引擎、评测配置或 LoRA 绝对路径时，使用新的 `--output` 文件。
 
 ## 覆盖范围
 
@@ -137,7 +154,7 @@ python3 scripts/print_result.py outputs/mjcf-full-190.json
 [接口约定](docs/adapter-contract.md) 描述模型适配器与 benchmark 接口。接入新模型时实现 `Model(config)`、`generate(messages, generation)` 和 `close()`，使用固定批次时还需实现 `generate_batch(conversations, generation)`。在模型 YAML 中用 `adapter: package.module:Model` 指定适配器。新增 benchmark 时在 `benchmarks/<name>.py` 实现预测与评分，并加入套件配置。
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
 ```
 
 测试覆盖进程间的 GPU 分配、模拟 vLLM 引擎的请求调度、批量预测与题序恢复、多图顺序、视频采样、多轮生成、官方评分器对照、按基准续评和 Lingo-Judge 批量评分。

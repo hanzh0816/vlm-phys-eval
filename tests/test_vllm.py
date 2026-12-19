@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,8 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from vlm_phys_eval.config import load_suite, read_config
-from vlm_phys_eval.runner import _predictor
+from vlm_phys_eval.data import write_jsonl
+from vlm_phys_eval.runner import _predictor, evaluate
 
 
 CONFIGS = Path(__file__).parents[1] / "configs"
@@ -31,6 +33,37 @@ class OfflineInferenceTests(unittest.TestCase):
             "transformers": transformers, "vllm": self.vllm, "vllm.lora.request": self.lora,
             "vllm.sampling_params": Mock(),
         }))
+
+    @patch.dict(os.environ, CUDA_VISIBLE_DEVICES="2,3,4,6")
+    def test_native_dp_uses_all_cards_then_releases_them_before_lingo_judge(self):
+        suite = load_suite(CONFIGS / "full.yaml", ["lingoqa"])
+        sample = {"id": "1", "messages": [{"role": "user", "content": [{"type": "text", "text": "?"}]}],
+                  "target": ["yes", "yes"], "metadata": {"question": "?"}}
+
+        async def generate(prompt, params, request_id, lora_request):
+            yield Mock(outputs=[Mock(text="yes")])
+
+        def judge(samples, predictions, config):
+            self.engine.shutdown.assert_called_once()
+            self.assertEqual(config["judge"]["device"], "cuda:0")
+            self.assertEqual(predictions, ["yes"])
+            return [[1.0, 1.0]]
+
+        self.engine.generate = generate
+        with tempfile.TemporaryDirectory() as path:
+            suite["benchmarks"][0]["data_dir"] = path
+            write_jsonl(Path(path) / "samples.jsonl", [sample])
+            with patch("vlm_phys_eval.benchmarks.lingoqa.judge_logits", side_effect=judge) as logits:
+                evaluate(suite, self.config, Path(path) / "result.json")
+            logits.assert_called_once()
+
+        self.vllm.AsyncEngineArgs.assert_called_once_with(
+            model=self.config["model_path"], dtype="bfloat16", enable_lora=False,
+            data_parallel_size=4, max_num_seqs=4, distributed_executor_backend="uni",
+            tensor_parallel_size=1, pipeline_parallel_size=1, enforce_eager=True,
+            mm_encoder_attn_backend="TORCH_SDPA", gpu_memory_utilization=0.5,
+            max_num_batched_tokens=2048, enable_prefix_caching=False,
+        )
 
     def test_next_sample_starts_before_long_answer_and_order_is_restored(self):
         bench = load_suite(CONFIGS / "full.yaml", ["erqa"])["benchmarks"][0]

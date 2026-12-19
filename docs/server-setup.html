@@ -70,20 +70,23 @@ footer{padding:0 8px}
 <section id="env">
 <h2><span class="num">01</span>安装本机环境</h2>
 <p>以下示例使用 Linux、NVIDIA GPU 和 Python 3.11。将项目放在 <code>~/code/vlm-phys-eval/</code>。以下命令都在包含 <code>pyproject.toml</code>、<code>src/</code> 和 <code>configs/</code> 的项目根目录执行。</p>
+<p>按所用推理引擎选择一种安装方式。重新打开终端后，执行对应的 <code>source</code> 命令激活该环境。</p>
+<h3>使用 Transformers</h3>
 <pre>cd ~/code/vlm-phys-eval
 python3.11 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install --upgrade pip</pre>
-<p>激活虚拟环境后，按所用推理引擎选择下方的一种安装方式。重新打开终端后，在项目根目录执行 <code>source .venv/bin/activate</code>。</p>
-<h3>使用 Transformers</h3>
 <p>根据本机显卡驱动，在 <a href="https://pytorch.org/get-started/previous-versions/">PyTorch 安装表</a>中选择对应的 PyTorch 和 torchvision 安装命令。以下第一行适用于支持 CUDA 13.0 的环境。使用其他 CUDA 版本时，替换第一行即可。</p>
 <pre>python3 -m pip install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
 python3 -m pip install -e .</pre>
 <h3>使用 vLLM 离线推理</h3>
-<p>通过 <code>uv</code> 安装项目及可选依赖 <code>vllm==0.35.0</code>。评测程序直接在本机加载权重，无需启动推理服务。</p>
-<pre>python3 -m pip install uv
-uv pip install -e '.[vllm]'</pre>
-<p>若预热时 FlashInfer 调用旧版 <code>nvcc</code> 报错 <code>Unknown option '-generate-dependencies-with-compile'</code>，可在评测命令前设置 <code>VLLM_USE_FLASHINFER_SAMPLER=0</code>。当前八项基准都使用贪心解码。</p>
+<p>在独立的 Python 3.11 环境中安装 <a href="https://docs.vllm.ai/en/v0.19.0/getting_started/installation/gpu/">vLLM 0.19.0</a>。项目的 <code>vllm</code> 可选依赖同时指定 Transformers 4.57.1 和 PEFT 0.15.2。下面的 <code>--torch-backend=cu128</code> 为 PyTorch 2.10.0 选择 CUDA 12.8 构建。评测直接在本机加载权重，无需启动服务。</p>
+<pre>cd ~/code/vlm-phys-eval
+python3.11 -m venv .venv-vllm
+source .venv-vllm/bin/activate
+python3 -m pip install uv
+uv pip install --torch-backend=cu128 -e '.[vllm]'</pre>
+<p>如需显式关闭 FlashInfer 采样器，可在运行前执行 <code>export VLLM_USE_FLASHINFER_SAMPLER=0</code>。八项基准都使用贪心解码。此设置与视觉编码器的注意力后端相互独立。</p>
 <h3>目录约定</h3>
 <pre>~/code/vlm-phys-eval/
 ├── configs/     # 评测、基准和模型配置
@@ -251,12 +254,19 @@ judge:
 </section>
 <section id="run">
 <h2><a class="back" href="#top">目录 ↑</a><span class="num">05</span>运行评测</h2>
-<p>在项目根目录激活 <code>.venv</code>，用 <code>--bench</code> 选择已生成清单的基准。运行一次 <code>vlm-phys-eval</code> 即可使用本机所有可见 GPU。用 <code>CUDA_VISIBLE_DEVICES=0</code> 指定单卡，或用 <code>CUDA_VISIBLE_DEVICES=0,2</code> 选用两张卡。</p>
+<p>在项目根目录激活 <code>.venv-vllm</code>（vLLM）或 <code>.venv</code>（Transformers），用 <code>--bench</code> 选择已生成清单的基准。命令默认使用所有可见 GPU。用 <code>CUDA_VISIBLE_DEVICES=0</code> 指定单卡，或用 <code>CUDA_VISIBLE_DEVICES=0,2</code> 选用两张卡。</p>
 <p>两种引擎都在每张可见 GPU 上加载一份完整模型，按顺序评测各项基准。<code>--batch-size</code> 的含义取决于推理引擎。</p>
 <ul>
 <li><strong>Transformers</strong> 用它设置每张卡每批处理的样本数上限，默认为 1。多卡推理时，空闲的卡领取当前基准的下一批题目。</li>
-<li><strong>vLLM</strong> 用它设置每张卡同时处理的序列数上限（<code>max_num_seqs</code>），默认为 16。多个 CPU 线程并发提交各题的生成请求，vLLM 通过原生数据并行分配请求。已有请求结束后，引擎可以直接加入新请求。</li>
+<li><strong>vLLM</strong> 用它设置每张卡同时调度的序列数上限（<code>max_num_seqs</code>），默认为 4。原生数据并行（DP）把同一基准的生成请求动态分给所有可见 GPU，每张卡独立执行连续批处理。</li>
 </ul>
+<h3>vLLM 多卡配置</h3>
+<p><code>configs/models/vllm.yaml</code> 使用 <code>distributed_executor_backend: uni</code>。每个 EngineCore 直接在一张卡上执行推理（TP=PP=1）。程序按可见 GPU 数设置 <code>data_parallel_size</code>，无需为 Lingo-Judge 预留一张卡。请勿在 YAML 的 <code>vllm</code> 下重复设置 <code>data_parallel_size</code> 或 <code>max_num_seqs</code>。</p>
+<p>默认使用 BF16、eager 执行和 <code>TORCH_SDPA</code> 视觉注意力，关闭前缀缓存。<code>gpu_memory_utilization: 0.5</code> 按单卡总显存的 50% 规划引擎预算。<code>max_num_batched_tokens: 2048</code> 限制每卡单个调度步骤的 token 数，每题的输出上限仍由基准配置决定。</p>
+<p>初次在一台机器上运行时，可以用四张卡试跑 MME 前 128 题。将卡号替换为分配给本次任务的 GPU，试跑和全量评测使用不同的结果文件。</p>
+<pre>CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
+  --model configs/models/vllm.yaml --bench mme --limit 128 \
+  --output outputs/smoke-mme-uni.json</pre>
 <h3>只评测 QuantiPhy-val 和 ERQA</h3>
 <pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml --name Base \
@@ -265,8 +275,8 @@ judge:
 <h3>用八张卡评测全部八项</h3>
 <p>省略 <code>--bench</code> 时默认评测 <code>configs/full.yaml</code> 中的全部基准。以下示例分别使用 vLLM 和 Transformers，结果保存在各自的目录中。</p>
 <pre>CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
-  --model configs/models/vllm.yaml --name Base-vLLM --batch-size 16 \
-  --output outputs/base-vllm/results.json</pre>
+  --model configs/models/vllm.yaml --name Base-vLLM --batch-size 4 \
+  --output outputs/base-uni/results.json</pre>
 <pre>CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
   --model configs/models/base.yaml --name Base --batch-size 2 \
   --output outputs/base-full/results.json</pre>
@@ -277,7 +287,8 @@ judge:
   --adapter ~/models/my-lora/checkpoint-190 --name my-lora-190 \
   --output outputs/my-lora-190/results.json</pre>
 <p>只复制权重也能评测。如需自动读取训练参数，请在本例的 <code>~/models/my-lora/</code> 下保留训练时的 <code>args.json</code>。SFT 还可保留 <code>config.json</code> 和 <code>data/train.jsonl</code>，CE 或 DPO 可保留 <code>settings.json</code>。优化步数可在导入看板前手动填入结果 JSON 的 <code>experiment.training.steps</code>。</p>
-<p>每个 checkpoint 和每套评测配置使用独立的输出文件。主进程按原题序汇总预测，对完整基准统一评分，并将汇总指标写入同一份 JSON。所有 GPU 释放评测模型后，Lingo-Judge 每批为最多 32 道 LingoQA 题目评分，批量与推理时的 <code>--batch-size</code> 无关。中断后重跑同一命令时，程序跳过已经写入结果的基准，重新评测未完成的基准。</p>
+<p>每个 checkpoint 和每套评测配置使用独立的输出文件。主进程按原题序汇总预测，每完成一项评分就写入结果。中断后重跑同一命令时，程序跳过已写入的基准，未完成的基准从头评测。</p>
+<p>八项中只有 LingoQA 需要 GPU 评分。推理引擎释放后，Lingo-Judge 默认复用第一张可见 GPU（<code>cuda:0</code>）。例如设置 <code>CUDA_VISIBLE_DEVICES=2,3,4,6</code> 时，四张卡都参与推理，随后用 2 号卡评分。评分每批最多处理 32 题，独立于推理的 <code>--batch-size</code>。</p>
 </section>
 <footer>vlm-phys-eval · 本机配置依据为 pyproject.toml、configs/ 和 src/vlm_phys_eval/。本文可独立保存，下载链接指向各项数据及模型的公开发布页。</footer>
 </main>

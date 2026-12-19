@@ -20,7 +20,7 @@
 | MindCube | `data/mindcube/samples.jsonl` | 21,154 QA（full） | 2–4 张多视角图按发布顺序置于题前 + Raw-QA 模板；greedy，`max_new_tokens=4096` | `vendor/mindcube_answer.py` 多级正则优先级；overall、Among / Around（合并 aroundnew）/ Rotation、`unparsed_count` |
 | MMMU | `data/mmmu/samples.jsonl` | 900 QA / 30 学科 | 按 `<image 1..7>` 原位图文交错 + `vendor/mmmu_prompt.yaml`；greedy，`max_new_tokens=128` | `vendor/mmmu_eval.py`（MCQ 含随机选，开放题数字归一化）；overall、6 领域、30 学科、`question_type` |
 | MME | `data/mme/samples.jsonl` | 2,374 QA / 14 任务 | 单图 + 原题 Yes/No（每图 2 题）；greedy，`max_new_tokens=16` | lowercase 不 strip、只看前 4 字符；14 任务 `acc` / `acc_plus` / `score=100×(acc+acc_plus)`、Perception & Cognition 总分及 `official` 混淆矩阵 |
-| LingoQA | `data/lingoqa/samples.jsonl` | 500 QA / 100 场景 | 原序 5 帧图 + 原题（2 条参考答案合并为 1 题）；greedy，`max_new_tokens=128` | `GPU_SCORER = True`，卸载 VLM 后加载本地 `Lingo-Judge`（`data/lingoqa/judge` 或 `judge.path`），双参考取最大 logit，`> 0` 判对；`lingo_judge_accuracy` |
+| LingoQA | `data/lingoqa/samples.jsonl` | 500 QA / 100 场景 | 原序 5 帧图 + 原题（2 条参考答案合并为 1 题）；greedy，`max_new_tokens=128` | `GPU_SCORER = True`，卸载 VLM 后在第一张可见 GPU（默认 `cuda:0`）上加载本地 `Lingo-Judge`（`data/lingoqa/judge` 或 `judge.path`），双参考取最大 logit，`> 0` 判对；`lingo_judge_accuracy` |
 
 ## 协议固定版本与特殊规则
 

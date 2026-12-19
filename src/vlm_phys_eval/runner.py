@@ -16,6 +16,8 @@ from .common import predict_once
 from .data import read_jsonl, write_json
 from .training import checkpoint_training
 
+DEFAULT_VLLM_MAX_SEQS = 4
+
 
 def _visible_devices():
     if "CUDA_VISIBLE_DEVICES" in os.environ:
@@ -66,7 +68,7 @@ def _predictor(config, batch_size):
     devices = _visible_devices()
     if config.get("adapter") == "qwen3_vl_vllm":
         replicas = len(devices)
-        concurrency = batch_size or 16
+        concurrency = batch_size or DEFAULT_VLLM_MAX_SEQS
         options = {**config, "data_parallel_size": replicas, "max_num_seqs": concurrency}
         with closing(registry.model(options)) as model:
             # Two additional slots per GPU let media loading overlap decoding.

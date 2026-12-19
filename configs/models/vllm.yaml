@@ -4,5 +4,11 @@ model_path: ~/models/Qwen3-VL-4B-Instruct
 adapter_path: null
 dtype: bfloat16
 vllm:
-  enable_prefix_caching: true
-  max_num_batched_tokens: 8192
+  distributed_executor_backend: uni
+  tensor_parallel_size: 1
+  pipeline_parallel_size: 1
+  enforce_eager: true
+  mm_encoder_attn_backend: TORCH_SDPA
+  gpu_memory_utilization: 0.5
+  max_num_batched_tokens: 2048
+  enable_prefix_caching: false

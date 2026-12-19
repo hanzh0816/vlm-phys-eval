@@ -541,7 +541,7 @@
       </div>
       <div class="kpi">
         <strong>批量推理</strong>
-        <span>Transformers 每张卡默认每批处理 1 题。vLLM 每张卡默认同时处理最多 16 条序列。</span>
+        <span>Transformers 每张卡默认每批处理 1 题。vLLM 每张卡默认同时调度最多 4 条序列。</span>
       </div>
       <div class="kpi">
         <strong>1 个文件</strong>
@@ -697,12 +697,12 @@
               </tr>
               <tr>
                 <td>长跑中途 OOM 或断连不丢已完成项</td>
-                <td>每完成一个 benchmark 立即写入结果 JSON；重跑同一输出文件时跳过 <code>results["benchmarks"]</code> 中已有项。</td>
+                <td>每个基准评分后写入结果 JSON。中断后重跑同一命令，已写入的基准会跳过，未完成的基准从头评测。</td>
                 <td><code>runner.py</code>、<code>data.py:write_json</code></td>
               </tr>
               <tr>
-                <td>LingoQA 评分模型与 VLM 抢显存</td>
-                <td><code>lingoqa.py</code> 声明 <code>GPU_SCORER = True</code>。所有 GPU 释放评测模型后，主进程调用 Lingo-Judge，每批最多评 32 题。评分批量独立于 <code>--batch-size</code>。</td>
+                <td>LingoQA 是否需要额外的 GPU</td>
+                <td>无需预留显卡。只有 LingoQA 使用 GPU 评分。所有副本释放后，Lingo-Judge 复用第一张可见卡（默认 <code>cuda:0</code>），每批最多评 32 题。评分批量独立于 <code>--batch-size</code>。</td>
                 <td><code>runner.py</code>、<code>benchmarks/lingoqa.py</code></td>
               </tr>
               <tr>
@@ -950,17 +950,17 @@
           <div class="step-card">
             <span class="step-num">Step 1 · 加载模型</span>
             <h4>每张卡一份权重</h4>
-            <p><code>configs/models/vllm.yaml</code> 选择 <code>qwen3_vl_vllm</code> 适配器。引擎在本机加载 Qwen3-VL-4B-Instruct 的完整权重，可用 <code>--adapter</code> 挂载 LoRA。</p>
+            <p>每张可见 GPU 加载一份 Qwen3-VL-4B-Instruct（TP=PP=1），可用 <code>--adapter</code> 挂载 LoRA。<code>uni</code> 让每个 EngineCore 直接执行推理，省去额外的 GPU worker 子进程。</p>
           </div>
           <div class="step-card">
             <span class="step-num">Step 2 · 按题提交请求</span>
             <h4>保留各基准的生成规则</h4>
-            <p>CPU 线程按题调用 <code>predict()</code>。IntPhys 2 每段视频仍生成六份回答，QuantiPhy 仍按数值解析结果决定是否重试。引擎将不同题目的请求合并处理。</p>
+            <p>CPU 线程按题调用 <code>predict()</code>，原生 DP 在各卡间分配请求。IntPhys 2 每段视频生成六份回答，QuantiPhy 按数值解析结果决定是否重试。</p>
           </div>
           <div class="step-card">
             <span class="step-num">Step 3 · 汇总预测</span>
             <h4>按原题序统一评分</h4>
-            <p>每项基准的预测完成后，主进程按原题序汇总所有回答，复用该基准的评分函数。需要 GPU 的评分任务留到引擎释放后执行。</p>
+            <p>主进程按原题序汇总回答，调用各基准的评分函数。LingoQA 等引擎关闭后再评分。例如用 2、3、4、6 号卡推理时，Lingo-Judge 复用 2 号卡。</p>
           </div>
         </div>
       </div>
@@ -1071,19 +1071,32 @@ CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
         </div>
 
         <div class="code-block">
-          <div class="code-bar"><span>安装可选依赖 vLLM 0.35.0 并在本机离线评测</span><button class="copy-btn" data-copy="c-vllm">复制</button></div>
-          <pre id="c-vllm"># 在项目根目录激活虚拟环境后执行
+          <div class="code-bar"><span>在独立环境安装 vLLM 0.19.0 和 PyTorch 2.10.0（cu128）</span><button class="copy-btn" data-copy="c-vllm-install">复制</button></div>
+          <pre id="c-vllm-install">cd ~/code/vlm-phys-eval
+python3.11 -m venv .venv-vllm
+source .venv-vllm/bin/activate
 python3 -m pip install uv
-uv pip install -e '.[vllm]'
-
-# Qwen3-VL-4B-Instruct 基础模型
-vlm-phys-eval --model configs/models/vllm.yaml \
-  --batch-size 16 --output outputs/base-vllm.json
-
-# 在同一基础模型上加载 LoRA
-vlm-phys-eval --model configs/models/vllm.yaml \
-  --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-vLLM \
-  --output outputs/mjcf-full-vllm.json</pre>
+uv pip install --torch-backend=cu128 -e '.[vllm]'</pre>
+        </div>
+        <p><code>configs/models/vllm.yaml</code> 使用 BF16、<code>distributed_executor_backend: uni</code>、eager 执行和 <code>TORCH_SDPA</code> 视觉注意力。显存预算为每卡总显存的 50%，默认关闭前缀缓存。<code>max_num_batched_tokens: 2048</code> 限制每卡每个调度步骤处理的 token 总数，每题的生成上限由基准配置决定。</p>
+        <p>按可用卡号修改 <code>CUDA_VISIBLE_DEVICES</code>。程序自动设置 <code>data_parallel_size</code> 和 <code>max_num_seqs</code>，请勿在模型 YAML 的 <code>vllm</code> 下重复填写。按每卡默认并发 4 条计算，四卡最多同时调度 16 条序列，八卡最多 32 条。</p>
+        <div class="code-block">
+          <div class="code-bar"><span>vLLM · 四卡试跑 MME 前 128 题</span><button class="copy-btn" data-copy="c-vllm-mme">复制</button></div>
+          <pre id="c-vllm-mme">CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
+  --model configs/models/vllm.yaml --bench mme --limit 128 \
+  --output outputs/smoke-mme-uni.json</pre>
+        </div>
+        <div class="code-block">
+          <div class="code-bar"><span>vLLM · 四卡评测基础模型的全部八项</span><button class="copy-btn" data-copy="c-vllm">复制</button></div>
+          <pre id="c-vllm">CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
+  --model configs/models/vllm.yaml --output outputs/base-uni.json</pre>
+        </div>
+        <div class="code-block">
+          <div class="code-bar"><span>vLLM · 八卡评测同一份 LoRA 的全部八项</span><button class="copy-btn" data-copy="c-vllm-lora">复制</button></div>
+          <pre id="c-vllm-lora">CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
+  --model configs/models/vllm.yaml --batch-size 4 \
+  --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-190 \
+  --output outputs/mjcf-full-190-uni.json</pre>
         </div>
         <p>每次评测只需启动一条命令。程序默认使用本机所有可见 GPU，可以用 <code>CUDA_VISIBLE_DEVICES</code> 选择其中几张。每张卡都需要容纳完整模型和本批次的输入。多图题或长视频占用的显存较多时，可调小 <code>--batch-size</code>。切换引擎时使用独立的输出文件。</p>
         <div class="table-wrap">
@@ -1096,7 +1109,7 @@ vlm-phys-eval --model configs/models/vllm.yaml \
               <tr><td><code>--bench</code></td><td>否</td><td>选择单个 benchmark，可重复传入多项</td></tr>
               <tr><td><code>--adapter</code></td><td>否</td><td>覆盖配置中的 <code>adapter_path</code> 并自动追加目录名到 <code>model.name</code></td></tr>
               <tr><td><code>--name</code></td><td>否</td><td>显式指定记录在结果文件中的模型名</td></tr>
-              <tr><td><code>--batch-size</code></td><td>否</td><td>Transformers 用它设置每张卡每批处理的样本数上限，默认为 1。vLLM 用它设置每张卡同时处理的序列数上限（<code>max_num_seqs</code>），默认为 16。</td></tr>
+              <tr><td><code>--batch-size</code></td><td>否</td><td>Transformers 用它设置每张卡每批处理的样本数上限，默认为 1。vLLM 用它设置每张卡同时调度的序列数上限（<code>max_num_seqs</code>），默认为 4。</td></tr>
               <tr><td><code>--limit</code></td><td>否</td><td>仅用于调试，在分配任务前从每个基准取前 N 题。与全量评测分开保存，不导入看板。</td></tr>
             </tbody>
           </table>
@@ -1227,7 +1240,7 @@ dtype: bfloat16</pre>
         <div class="code-block" style="margin-top:16px;">
           <div class="code-bar"><span>单元测试命令</span><button class="copy-btn" data-copy="c-test">复制</button></div>
           <pre id="c-test">cd ~/code/vlm-phys-eval
-.venv/bin/python -m unittest discover -s tests -v</pre>
+python3 -m unittest discover -s tests -v</pre>
         </div>
       </div>
     </div>
@@ -1332,7 +1345,7 @@ const NODES = [
     desc: "通过 vLLM 在本机离线评测 Qwen3-VL，支持完整模型权重与 LoRA。",
     apis: ["Model.__init__(config)", "Model.generate(messages, generation) -> str", "Model.close()"],
     does: [
-      "按可见 GPU 数量设置 data_parallel_size，每张卡加载一份完整模型",
+      "按 runner 传入的 data_parallel_size 启动原生 DP，每张卡由一个 EngineCore 通过 uni 执行推理",
       "通过 max_num_seqs 控制单卡并发序列数，由引擎对各题的生成请求进行连续批处理",
       "全部基准完成预测后释放引擎"
     ],
@@ -1372,10 +1385,10 @@ const NODES = [
     apis: ["test_runner.py", "test_qwen3_vl.py", "test_vllm.py", "test_training.py", "test_numeric_general.py", "test_spatial_benchmarks.py", "test_video_benchmarks.py"],
     does: [
       "测试多进程任务分配、批量推理、按题序评分、断点续评和延后执行 GPU 评分",
-      "用模拟的 vLLM 引擎测试并发请求、LoRA 加载、视频帧复用与数值题重试",
+      "用模拟的 vLLM 引擎测试多卡配置、并发请求、LoRA 加载、视频帧复用、数值题重试及 Lingo-Judge 启动顺序",
       "用 tests/fixtures/ 中的官方评估脚本和已发布输出做全量分数对照"
     ],
-    calls: ".venv/bin/python -m unittest discover -s tests -v"
+    calls: "python3 -m unittest discover -s tests -v"
   }
 ];
 

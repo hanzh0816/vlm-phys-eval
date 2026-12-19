@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 
 from .config import load_suite, read_config
-from .runner import evaluate
+from .runner import DEFAULT_VLLM_MAX_SEQS, evaluate
 
 
 def main():
@@ -15,7 +15,8 @@ def main():
     parser.add_argument("--output", help="Result JSON file path (default: <output_root>/<model>.json)")
     parser.add_argument("--limit", type=int, help="First N samples per benchmark, for smoke testing")
     parser.add_argument("--batch-size", type=int,
-                        help="Per GPU: Transformers batch size (default 1) or vLLM max sequences (default 16)")
+                        help="Per GPU: Transformers batch size (default 1) or "
+                             f"vLLM max sequences (default {DEFAULT_VLLM_MAX_SEQS})")
     args = parser.parse_args()
 
     suite = load_suite(args.suite, args.bench)
