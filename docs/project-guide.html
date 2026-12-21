@@ -914,8 +914,8 @@
             </div>
             <ul class="bench-list">
               <li><strong>输入：</strong>原序 5 帧图 + 原题（官方 2 条参考答案合并为 1 题）。</li>
-              <li><strong>推理：</strong><code>predict_once</code>（排在 <code>full.yaml</code> 末尾，预测暂存于内存）。</li>
-              <li><strong>评分器：</strong>评测模型释放后，<code>Lingo-Judge</code> 每批最多评 32 题。每题取两条参考答案对应的较大 logit，大于 0 时判对。</li>
+              <li><strong>推理</strong>　<code>predict_once</code> 对原题贪心解码，每题最多生成 512 个 token（<code>max_new_tokens: 512</code>）。</li>
+              <li><strong>评分</strong>　评测模型释放后，<code>Lingo-Judge</code> 每批最多评 32 题，裁判分词器的输入上限为 128 个 token。每题取两条参考答案对应的较大 logit，大于 0 时判对。</li>
               <li><strong>指标：</strong><code>lingo_judge_accuracy</code>。</li>
             </ul>
           </article>
@@ -1206,7 +1206,7 @@ dtype: bfloat16</pre>
       "aggregation": "independent best trial per metric; ties use first prompt/repeat"
     },
     "lingoqa": {
-      "protocol": "official-lingo-judge-project-greedy-question",
+      "protocol": "official-lingo-judge-project-greedy-question-max512",
       "n": 500,
       "metrics": [
         {"name": "lingo_judge_accuracy", "group": "overall", "value": 64.4, "unit": "percent", "n": 500}

@@ -1,7 +1,7 @@
 """LingoQA evaluation split and the official local Lingo-Judge metric.
 
 Scoring protocol: wayveai/LingoQA@39d86b14b681cbb766aaa32cbb2d4a8f5a0ed636.
-Generation uses a project-defined greedy, 128-token direct-question setting.
+The model answers the original question greedily with up to 512 new tokens.
 """
 
 import math

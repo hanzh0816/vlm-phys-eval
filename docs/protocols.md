@@ -20,7 +20,7 @@
 | MindCube | `data/mindcube/samples.jsonl` | 21,154 QA（full） | 2–4 张多视角图按发布顺序置于题前 + Raw-QA 模板；greedy，`max_new_tokens=4096` | `vendor/mindcube_answer.py` 多级正则优先级；overall、Among / Around（合并 aroundnew）/ Rotation、`unparsed_count` |
 | MMMU | `data/mmmu/samples.jsonl` | 900 QA / 30 学科 | 按 `<image 1..7>` 原位图文交错 + `vendor/mmmu_prompt.yaml`；greedy，`max_new_tokens=128` | `vendor/mmmu_eval.py`（MCQ 含随机选，开放题数字归一化）；overall、6 领域、30 学科、`question_type` |
 | MME | `data/mme/samples.jsonl` | 2,374 QA / 14 任务 | 单图 + 原题 Yes/No（每图 2 题）；greedy，`max_new_tokens=16` | lowercase 不 strip、只看前 4 字符；14 任务 `acc` / `acc_plus` / `score=100×(acc+acc_plus)`、Perception & Cognition 总分及 `official` 混淆矩阵 |
-| LingoQA | `data/lingoqa/samples.jsonl` | 500 QA / 100 场景 | 原序 5 帧图 + 原题（2 条参考答案合并为 1 题）；greedy，`max_new_tokens=128` | `GPU_SCORER = True`，卸载 VLM 后在第一张可见 GPU（默认 `cuda:0`）上加载本地 `Lingo-Judge`（`data/lingoqa/judge` 或 `judge.path`），双参考取最大 logit，`> 0` 判对；`lingo_judge_accuracy` |
+| LingoQA | `data/lingoqa/samples.jsonl` | 500 QA / 100 场景 | 按原顺序输入 5 帧图和原题，每题贪心生成一次，`max_new_tokens=512` | 卸载 VLM 后在第一张可见 GPU（默认 `cuda:0`）上加载本地 `Lingo-Judge`（`data/lingoqa/judge` 或 `judge.path`），双参考取最大 logit，`> 0` 判对，报告 `lingo_judge_accuracy` |
 
 ## 协议固定版本与特殊规则
 
@@ -31,7 +31,7 @@
 - **MindCube**：`MLL-Lab/MindCube@9c941b46a6bd65b6914669ef7a579948fc9c8467`（上游代码 `b8b7062`）。`subset: full` 仅读 `MindCube.jsonl`（Among 18,204 / Around 1,869 / Rotation 1,081）；`subset: tiny` 读 `MindCube_tinybench.jsonl`（1,050 题）。
 - **MMMU**：`MMMU/MMMU@876ce5cb130f7f7e290ce4d9984357737d4db5cf`（上游代码 `b26bdef`）。仅下载 `*/validation-*.parquet`，`mmmu_eval.py` 导入期含 `random.seed(42)`，由 runner 先导入再设 `score_seed`。
 - **MME**：`darkyarding/MME@7056f44dac19de35e510b62d734bb2f7a6f64739`（上游代码 `dd29509`）。保留前 4 字符判定（如 `none` 判 `no`，`"   yes"` 判 `other`）。
-- **LingoQA**：上游 `wayveai/LingoQA@39d86b1`；裁判模型 `wayveai/Lingo-Judge@a1a6e21`。仅对答案与预测 lowercase + strip，问题保持原大小写，tokenizer `max_length=128`。
+- **LingoQA** 使用 `official-lingo-judge-project-greedy-question-max512` 协议。题目来自 `wayveai/LingoQA@39d86b1`，裁判模型为 `wayveai/Lingo-Judge@a1a6e21`。评测模型最多生成 512 个 token。评分时，参考答案和预测转为小写并去除首尾空白，问题保留原大小写。裁判分词器将每组问题、参考答案和预测组成的输入截断至最多 128 个 token（`max_length=128`）。
 
 ## 本地原始数据目录（如需重新执行 `prepare`）
 

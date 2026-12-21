@@ -86,6 +86,8 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
 
 使用 `--bench quantiphy --bench mme` 可以只跑 QuantiPhy 和 MME，每项仍覆盖完整评测集。`--limit` 只用于调试，结果单独保存，不导入看板。若更改了 `--limit` 或切换到全量评测，请另选 `--output` 文件。
 
+[LingoQA](configs/benchmarks/lingoqa.yaml) 使用 `official-lingo-judge-project-greedy-question-max512` 协议。Transformers 和 vLLM 都对原题贪心解码，每题最多生成 512 个 token。若旧结果已包含 LingoQA，使用 `--bench lingoqa` 和新的 `--output` 路径单独重评，保留旧结果的协议名和分数。
+
 八项中只有 LingoQA 需要 GPU 评分。所有基准完成推理并释放评测模型后，Lingo-Judge 复用第一张可见 GPU（`cuda:0`），无需预留显卡。它每批最多处理 32 题，分别取每题两条参考答案的最大 logit。
 
 每完成一项评分，程序就把指标写入结果文件。中断后重跑同一命令，已写入的基准会跳过，未完成的基准从头评测。更换模型、推理引擎、评测配置或 LoRA 绝对路径时，使用新的 `--output` 文件。

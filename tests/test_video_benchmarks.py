@@ -169,6 +169,7 @@ class LingoQAProtocolTests(unittest.TestCase):
         with patch.dict("sys.modules", transformers=transformers):
             result = lingoqa.score(samples, [str(i) for i in range(33)], config)
         self.assertEqual([len(call.args[0]) for call in tokenizer.call_args_list], [64, 2])
+        self.assertEqual(tokenizer.call_args.kwargs["max_length"], 128)
         self.assertEqual(tokenizer.call_args.args[0],
                          lingoqa.judge_inputs("What Happens?", ["Stops", "Brakes"], "32", "[CLS]"))
         self.assertEqual(result["samples"][0]["reference_logits"], [-1.0, 1.0])

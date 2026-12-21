@@ -1,9 +1,9 @@
 name: lingoqa
-protocol: official-lingo-judge-project-greedy-question
+protocol: official-lingo-judge-project-greedy-question-max512
 # Existing official evaluation files: val.parquet and extracted images/val/.
 # source_dir: /path/to/LingoQA/evaluation
 generation:
-  max_new_tokens: 128
+  max_new_tokens: 512
   do_sample: false
 judge:
   # Set path when using already-downloaded weights without network access.

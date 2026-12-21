@@ -233,6 +233,7 @@ judge:
   path: data/lingoqa/judge
   device: cuda:0</pre></dd>
 <dt>本机生成</dt><dd><code>data/lingoqa/samples.jsonl</code>。同一道题的两条参考答案合并到一条记录中。评测直接读取解压后的图片，并在生成完成后加载本机的 Lingo-Judge。</dd>
+<dt>评测协议</dt><dd><code>official-lingo-judge-project-greedy-question-max512</code>。评测模型每题最多生成 512 个 token，Lingo-Judge 的分词器输入上限仍为 128 个 token。</dd>
 </dl>
 <details><summary>单独下载 Lingo-Judge 权重</summary>
 <pre>hf download wayveai/Lingo-Judge \
@@ -272,6 +273,10 @@ judge:
   --model configs/models/base.yaml --name Base \
   --bench quantiphy --bench erqa \
   --output outputs/base/results.json</pre>
+<h3>单独重评 LingoQA</h3>
+<p>旧结果文件中已完成的基准会被跳过。要用 512 个 token 的生成上限重评全部 500 题，沿用原来的模型和推理引擎，另选输出文件。以下示例使用 vLLM 和基础模型。评测 LoRA 时请加上原来的 <code>--adapter</code> 并更换输出路径。</p>
+<pre>vlm-phys-eval --model configs/models/vllm.yaml \
+  --bench lingoqa --output outputs/base-uni/lingoqa-max512.json</pre>
 <h3>用八张卡评测全部八项</h3>
 <p>省略 <code>--bench</code> 时默认评测 <code>configs/full.yaml</code> 中的全部基准。以下示例分别使用 vLLM 和 Transformers，结果保存在各自的目录中。</p>
 <pre>CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \

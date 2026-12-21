@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -41,6 +42,7 @@ class OfflineInferenceTests(unittest.TestCase):
                   "target": ["yes", "yes"], "metadata": {"question": "?"}}
 
         async def generate(prompt, params, request_id, lora_request):
+            self.assertEqual((params.temperature, params.max_tokens), (0, 512))
             yield Mock(outputs=[Mock(text="yes")])
 
         def judge(samples, predictions, config):
@@ -54,8 +56,10 @@ class OfflineInferenceTests(unittest.TestCase):
             suite["benchmarks"][0]["data_dir"] = path
             write_jsonl(Path(path) / "samples.jsonl", [sample])
             with patch("vlm_phys_eval.benchmarks.lingoqa.judge_logits", side_effect=judge) as logits:
-                evaluate(suite, self.config, Path(path) / "result.json")
+                output = evaluate(suite, self.config, Path(path) / "result.json")
             logits.assert_called_once()
+            result = json.loads(output.read_text())["benchmarks"]["lingoqa"]
+            self.assertEqual(result["protocol"], "official-lingo-judge-project-greedy-question-max512")
 
         self.vllm.AsyncEngineArgs.assert_called_once_with(
             model=self.config["model_path"], dtype="bfloat16", enable_lora=False,
