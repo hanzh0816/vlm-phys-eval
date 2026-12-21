@@ -294,6 +294,11 @@ judge:
 <p>只复制权重也能评测。如需自动读取训练参数，请在本例的 <code>~/models/my-lora/</code> 下保留训练时的 <code>args.json</code>。SFT 还可保留 <code>config.json</code> 和 <code>data/train.jsonl</code>，CE 或 DPO 可保留 <code>settings.json</code>。优化步数可在导入看板前手动填入结果 JSON 的 <code>experiment.training.steps</code>。</p>
 <p>每个 checkpoint 和每套评测配置使用独立的输出文件。主进程按原题序汇总预测，每完成一项评分就写入结果。中断后重跑同一命令时，程序跳过已写入的基准，未完成的基准从头评测。</p>
 <p>八项中只有 LingoQA 需要 GPU 评分。推理引擎释放后，Lingo-Judge 默认复用第一张可见 GPU（<code>cuda:0</code>）。例如设置 <code>CUDA_VISIBLE_DEVICES=2,3,4,6</code> 时，四张卡都参与推理，随后用 2 号卡评分。评分每批最多处理 32 题，独立于推理的 <code>--batch-size</code>。</p>
+<h3>导出全量评测结果</h3>
+<p>使用实际的结果文件路径和基础模型名称。下例假设上述 LoRA 基于 <code>Qwen3-VL-4B-Instruct</code> 微调。将命令输出的整行 JSON 粘贴到 <a href="https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site">PhysSpec · VLM 评测看板</a>。</p>
+<pre>python3 scripts/print_result.py outputs/my-lora-190/results.json \
+  --name my-lora-190 --base-model Qwen3-VL-4B-Instruct</pre>
+<p><code>--base-model</code> 只用于导出，填写模型名称，无需提供权重路径。省略该参数时，脚本保留结果文件中已有的 <code>experiment.base_model</code>。给旧结果添加基础模型信息无需重新评测。</p>
 </section>
 <footer>vlm-phys-eval · 本机配置依据为 pyproject.toml、configs/ 和 src/vlm_phys_eval/。本文可独立保存，下载链接指向各项数据及模型的公开发布页。</footer>
 </main>

@@ -1215,6 +1215,15 @@ dtype: bfloat16</pre>
   }
 }</pre>
         </div>
+        <h3>导入评测看板</h3>
+        <p>将全量评测结果导出为一行 JSON，复制到 <a href="https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site">PhysSpec · VLM 评测看板</a>。下例沿用上面的结果文件，<code>--name</code> 指定方法名，<code>--base-model</code> 指定基础模型。</p>
+        <div class="code-block">
+          <div class="code-bar"><span>导出 Base 的评测结果</span><button class="copy-btn" data-copy="c-export">复制</button></div>
+          <pre id="c-export">python3 scripts/print_result.py outputs/base-full.json \
+  --name Base --base-model Qwen3-VL-4B-Instruct</pre>
+        </div>
+        <p>导出脚本将基础模型名称写入 <code>experiment.base_model</code>，不改变原文件。省略 <code>--base-model</code> 时，脚本保留结果中已有的字段值。旧结果没有此字段时仍可导入。</p>
+        <p>Base 和 MJCF-Full 的基础模型均为 <code>Qwen3-VL-4B-Instruct</code>，PhysEvolve 的基础模型为 <code>Qwen3-VL-8B-Instruct</code>。切换看板的对照模型会重新计算分差，每列标注的基础模型保持不变。灰色分差表示两种方法使用了不同的基础模型。</p>
       </div>
 
       <!-- Tab 4 -->

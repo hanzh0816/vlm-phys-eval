@@ -145,11 +145,22 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
 
 ## 导入评测看板
 
-[PhysSpec · VLM 评测看板](https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site) 由 GPT Sites 独立维护。直接导入全量评测的 JSON 即可同时导入成绩和训练参数。也可以运行 [scripts/print_result.py](scripts/print_result.py)，将输出的整行 JSON 粘贴到看板中。
+将全量评测结果导入 [PhysSpec · VLM 评测看板](https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site) 时，可用 [scripts/print_result.py](scripts/print_result.py) 指定方法名和基础模型。每条命令输出一行 JSON，包含各项成绩和已有的训练参数。将对应的一整行粘贴到看板中即可。
 
 ```bash
-python3 scripts/print_result.py outputs/mjcf-full-190.json
+python3 scripts/print_result.py outputs/base-full.json \
+  --name Base --base-model Qwen3-VL-4B-Instruct
+python3 scripts/print_result.py outputs/mjcf-full-190.json \
+  --name MJCF-Full --base-model Qwen3-VL-4B-Instruct
+python3 scripts/print_result.py outputs/physevolve.json \
+  --name PhysEvolve --base-model Qwen3-VL-8B-Instruct
 ```
+
+`--base-model` 填写微调前的模型名称。直接评测原始模型时填写它自身的名称。该参数只设置导出 JSON 中的 `experiment.base_model`，不会修改原文件。省略参数时，脚本保留原文件中已有的 `experiment.base_model`。旧结果缺少此字段时仍可导出，看板会显示「未记录」。
+
+直接导入单个结果文件时，也可在导入窗口填写「基础模型」。要为看板中的旧实验补充基础模型，可从「实验详情」下载该实验的 JSON，重新导入时只填写「基础模型」。看板会在原记录上补充缺失的字段，保留实验 ID 和成绩。
+
+看板在每个方法名下显示基础模型。切换对照模型只改变分差的计算参照。基础模型不同的两种方法之间的分差以灰色显示。要衡量 PhysEvolve 的微调收益，应在相同评测协议下与未经微调的 Qwen3-VL-8B-Instruct 比较。
 
 ## 扩展与验证
 

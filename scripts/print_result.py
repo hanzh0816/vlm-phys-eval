@@ -18,6 +18,13 @@ def label(value, field, limit=512):
     return value.strip()
 
 
+def model_name(value):
+    model = label(value, "model")
+    if model.startswith(("/", "~", "\\")) or re.match(r"^[A-Za-z]:[/\\]", model):
+        raise ValueError("expected a model name, not a local path")
+    return model
+
+
 def count(value):
     if type(value) is not int or value < 0:
         raise ValueError("expected a nonnegative integer")
@@ -64,16 +71,18 @@ def export(args):
     raw = json.loads(source)
     if not isinstance(raw, dict) or not isinstance(raw.get("benchmarks"), dict) or not raw["benchmarks"]:
         raise ValueError("expected runner results.json with completed benchmarks")
-    model = label(raw["model"], "model")
-    if model.startswith(("/", "~", "\\")) or re.match(r"^[A-Za-z]:[/\\]", model):
-        raise ValueError("expected a model name, not a local path")
+    model = model_name(raw["model"])
+    experiment = raw.get("experiment", {})
     benches = {label(k, "benchmark"): aggregate(v) for k, v in raw["benchmarks"].items()}
-    if raw.get("limit") is not None or raw.get("experiment", {}).get("split", "full") != "full":
+    if raw.get("limit") is not None or experiment.get("split", "full") != "full":
         raise ValueError("only full benchmark results are accepted")
     for key, bench in benches.items():
         if key not in FULL_SIZES or bench["n"] != FULL_SIZES[key]:
             raise ValueError(f"unknown benchmark or incomplete coverage for {key}")
     info = dict(name=label(args.name if args.name is not None else model, "name", 120), split="full")
+    base_model = args.base_model if args.base_model is not None else experiment.get("base_model")
+    if base_model is not None:
+        info["base_model"] = model_name(base_model)
     if args.id is not None:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}", args.id):
             raise ValueError("invalid experiment id")
@@ -92,7 +101,7 @@ def export(args):
         if not isinstance(run, dict) or run.get("model_config") != raw.get("model_config"):
             raise ValueError("run.json and results.json have different model configurations")
     values = json.loads(args.training_json.read_text()) if args.training_json else {}
-    values.update(raw.get("experiment", {}).get("training", {}))
+    values.update(experiment.get("training", {}))
     if values or args.training_json:
         fields = ("samples", "steps", "effective_batch_size", "seed", "learning_rate",
                   "gpus", "batch_per_device", "gradient_accumulation")
@@ -110,6 +119,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path, help="runner results.json")
     parser.add_argument("--name", help="display name (defaults to model)")
+    parser.add_argument("--base-model", help="base model identifier (defaults to experiment.base_model)")
     parser.add_argument("--id", help="stable experiment identifier")
     parser.add_argument("--date", help="YYYY-MM-DD")
     parser.add_argument("--notes")

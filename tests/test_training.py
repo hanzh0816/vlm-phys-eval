@@ -54,6 +54,26 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(checkpoint_training(self.run_dir / "my-lora-42"), {})
         self.assertEqual(checkpoint_training(self.run_dir / "checkpoint-42"), {})
 
+    def test_export_base_model(self):
+        output = self.run_dir / "results.json"
+        command = [sys.executable, str(Path(__file__).parents[1] / "scripts/print_result.py"), str(output)]
+        results = {
+            "model": "checkpoint-100",
+            "model_config": {"model_path": "/models/merged"},
+            "benchmarks": {"erqa": {"protocol": "p", "n": 400, "metrics": [metric("accuracy", 50, 400)]}},
+        }
+        write_json(output, results)
+        self.assertNotIn("base_model", json.loads(subprocess.check_output(command))["experiment"])
+
+        results["experiment"] = {"base_model": "Qwen3-VL-4B-Instruct"}
+        write_json(output, results)
+        exported = json.loads(subprocess.check_output(command))
+        self.assertEqual(exported["experiment"]["base_model"], "Qwen3-VL-4B-Instruct")
+        override = json.loads(subprocess.check_output(command + ["--base-model", "Qwen3-VL-8B-Instruct"]))
+        self.assertEqual(override["experiment"]["base_model"], "Qwen3-VL-8B-Instruct")
+        self.assertEqual(override["model"], results["model"])
+        self.assertEqual(override["benchmarks"], results["benchmarks"])
+
     def test_completed_run_can_pick_up_training_fields_without_repeating_inference(self):
         run = self.run_dir
         output = run / "results.json"
