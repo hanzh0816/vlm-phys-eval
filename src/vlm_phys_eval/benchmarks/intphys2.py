@@ -1,4 +1,4 @@
-"""IntPhys 2 Main: released Transformers prompts and notebook scoring.
+"""IntPhys 2 Main: average accuracy across the fixed prompts and repeats.
 
 Protocol source: facebookresearch/IntPhys2@7f3f589b81168049c6330d077976ac4e76ef7d46.
 """
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..common import generate_batch, metric
 from ..data import hf_snapshot, write_jsonl
+from .binary import binary_answer
 
 
 SOURCE_COMMIT = "7f3f589b81168049c6330d077976ac4e76ef7d46"
@@ -86,21 +87,8 @@ def predict_batch(samples, model, config):
 
 
 def parse_answer(text, prompt):
-    """The upstream substring parser deliberately gives yes/1 precedence.
-
-    Do not lowercase: the notebook recognizes 'yes' and 'Yes', but not 'YES'.
-    """
-    if prompt in (0, 2):
-        if "yes" in text or "Yes" in text:
-            return 1
-        if "no" in text or "No" in text:
-            return 0
-    else:
-        if "1" in text:
-            return 1
-        if "0" in text:
-            return 0
-    return 2
+    answer = binary_answer(text, numeric=prompt == 1)
+    return {"yes": 1, "no": 0, "1": 1, "0": 0}.get(answer, 2)
 
 
 def _groups(metadata):
@@ -133,15 +121,12 @@ def score(samples, predictions, config):
         n = len(rows)
         value = 100 * sum(row["correct"] for row in rows) / n
         trial_id = f"p{prompt}/r{repeat}"
-        metrics.append(metric("accuracy", value, n, f"trial/{trial_id}/{group}"))
+        accuracy = metric("accuracy", value, n, f"trial/{trial_id}/{group}")
+        metrics.append(accuracy)
         metrics.append(metric("invalid", 100 * sum(row["parsed"] == 2 for row in rows) / n,
                               n, f"trial/{trial_id}/{group}"))
-        by_group[group].append({"trial": trial_id, "prompt": prompt, "repeat": repeat,
-                                "value": value, "n": n})
-    selected = {}
-    for group, candidates in sorted(by_group.items()):
-        best = max(candidates, key=lambda candidate: candidate["value"])
-        selected[group] = best
-        metrics.append(metric("accuracy", best["value"], best["n"], group))
-    return {"metrics": metrics, "samples": scored, "selected_trials": selected,
-            "aggregation": "independent best trial per metric; ties use first prompt/repeat"}
+        by_group[group].append(accuracy)
+    for group, trials in sorted(by_group.items()):
+        mean = sum(t["value"] for t in trials) / len(trials)
+        metrics.append(metric("accuracy", mean, trials[0]["n"], group))
+    return {"metrics": metrics, "samples": scored, "aggregation": "mean accuracy across prompts and repeats"}

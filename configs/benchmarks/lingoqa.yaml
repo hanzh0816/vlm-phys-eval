@@ -1,5 +1,5 @@
 name: lingoqa
-protocol: official-lingo-judge-project-greedy-question-max512
+protocol: v2-lingo-judge-greedy-question-max512
 # Existing official evaluation files: val.parquet and extracted images/val/.
 # source_dir: /path/to/LingoQA/evaluation
 generation:

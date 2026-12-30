@@ -1,15 +1,16 @@
-"""MMMU validation, released zero-shot prompts and exact official parsers."""
+"""MMMU validation with the released zero-shot prompts and one answer per question."""
 
 import ast
 import re
+from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
 
 import yaml
 
-from ..common import accuracy_metrics, predict_once
+from ..choice import parse_choice
+from ..common import accuracy_metrics, final_answer, metric, predict_once
 from ..data import hf_snapshot, write_jsonl
-from ..vendor.mmmu_eval import eval_multi_choice, eval_open, parse_multi_choice_response, parse_open_response
 
 SOURCE_COMMIT = "b26bdefc7e5e007962fde8f93b2bb53c99c8d13d"
 DATA_REVISION = "876ce5cb130f7f7e290ce4d9984357737d4db5cf"
@@ -75,8 +76,7 @@ def prepare(config, destination):
                     "id": row["id"], "messages": [{"role": "user", "content": interleave_images(prompt, images)}],
                     "target": row["answer"],
                     "metadata": {"subject": subject, "domain": domain,
-                                 "question_type": row["question_type"], "index2ans": index2ans,
-                                 "all_choices": list(index2ans)},
+                                 "question_type": row["question_type"], "index2ans": index2ans},
                 })
     write_jsonl(destination / "samples.jsonl", samples)
     return {"repo": "MMMU/MMMU", "revision": revision, "source_commit": SOURCE_COMMIT,
@@ -86,16 +86,60 @@ def prepare(config, destination):
 predict = predict_once
 
 
+def parse_open_response(response):
+    text = final_answer(response)
+    text = re.sub(r"^(?:therefore,?\s+)?(?:the\s+)?(?:answer|result)\s*(?:is\b\s*:?|[:=])\s*",
+                  "", text, flags=re.IGNORECASE)
+    return text.strip().rstrip(".!").strip("*` ") or None
+
+
+def _answer_key(answer):
+    """Compare a whole phrase or a single scalar, never numbers inside a guess or explanation."""
+    text = " ".join(answer.casefold().replace("−", "-").split())
+    if text.startswith("$") and text.endswith("$"):
+        text = text[1:-1].strip()
+    text = re.sub(r"\\d?frac\{(\d+)\}\{(\d+)\}", r"\1/\2", text)
+    number = re.fullmatch(
+        r"\$?\s*([+-]?(?:\d+/0*[1-9]\d*|(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:e[+-]?\d{1,3})?))"
+        r"\s*(%|°|degrees?|a|v|w|ω|ohms?|cm|mm|m|g|kg|kn|amu|mbps|dollars?|usd)?", text)
+    if not number:
+        return text, None
+    # Preserve small probabilities and compare finite decimals to equivalent fractions.
+    value = Fraction(number[1].replace(",", ""))
+    if number[2] == "%":
+        return value / 100, None
+    unit = number[2] or ("usd" if text.startswith("$") else None)
+    aliases = {"ohm": "ω", "ohms": "ω", "dollar": "usd", "dollars": "usd", "degrees": "°", "degree": "°"}
+    return value, aliases.get(unit, unit)
+
+
+def _matches_open(parsed, answers):
+    value, unit = _answer_key(parsed)
+    for reference in answers:
+        expected, expected_unit = _answer_key(reference)
+        if value == expected and (not expected_unit or not unit or unit == expected_unit):
+            return True
+    return False
+
+
 def score(samples, predictions, config):
     rows = []
     for sample, response in zip(samples, predictions):
         metadata = sample["metadata"]
+        target = sample["target"]
         if metadata["question_type"] == "multiple-choice":
-            parsed = parse_multi_choice_response(response, metadata["all_choices"], metadata["index2ans"])
-            correct = eval_multi_choice(sample["target"], parsed)
+            choices = metadata["index2ans"]
+            parsed = parse_choice(response, choices)
+            correct = parsed is not None and choices[parsed] == choices[target]
         else:
+            # Some validation labels store the alternative answers as a Python list literal.
+            if isinstance(target, str) and target.startswith(("['", '["')):
+                target = ast.literal_eval(target)
+            answers = target if isinstance(target, list) else [target]
             parsed = parse_open_response(response)
-            correct = eval_open(sample["target"], parsed)
+            correct = parsed is not None and _matches_open(parsed, answers)
         rows.append({"id": sample["id"], "prediction": response, "parsed_prediction": parsed,
                      "target": sample["target"], "correct": correct, "metadata": metadata})
-    return {"metrics": accuracy_metrics(rows, ("domain", "subject", "question_type")), "samples": rows}
+    metrics = accuracy_metrics(rows, ("domain", "subject", "question_type"))
+    metrics.append(metric("unparsed_count", sum(r["parsed_prediction"] is None for r in rows), len(rows), unit="count"))
+    return {"metrics": metrics, "samples": rows}

@@ -1,16 +1,14 @@
 """PAI-Bench-U direct video understanding protocol."""
 
-import random
 from pathlib import Path
 
-from ..common import accuracy_metrics, metric, predict_once
+from ..choice import score_choices
+from ..common import predict_once
 from ..data import hf_snapshot, write_jsonl
-from ..vendor.paibench_u_parser import parse_multi_choice_response
 
 
 DATASET = "shi-labs/physical-ai-bench-understanding"
 REVISION = "28f4a96d0637b7ddc0eb322227b1d39067012b26"
-SCORER_REVISION = "abf4805859a7382588be1b3e22f7546d1bfd71c0"
 POST_PROMPT = "\nOnly give the best option.\nBest option: ("
 
 
@@ -52,7 +50,6 @@ def prepare(config, destination):
     return {
         "dataset": config.get("dataset", DATASET), "revision": config.get("revision", REVISION),
         "source_dir": str(source.resolve()), "split": "test", "n": len(samples),
-        "scorer_repository": "EvolvingLMMs-Lab/lmms-eval", "scorer_revision": SCORER_REVISION,
         "video_sampling": "qwen default 2fps, even 4..768 frames, then uniform cap 32",
         "min_pixels": 200704, "max_pixels": 602112, "total_pixels_budget": 180633600,
     }
@@ -61,20 +58,12 @@ def prepare(config, destination):
 predict = predict_once
 
 
+def _choices(sample):
+    prompt = sample["messages"][0]["content"][-1]["text"]
+    # The option itself can start with a second label, e.g. "C. B: Panning left".
+    options = prompt.removeprefix(sample["metadata"]["question"]).removesuffix(POST_PROMPT)
+    return dict(line.split(". ", 1) for line in options.strip().splitlines())
+
+
 def score(samples, predictions, config):
-    rows = []
-    for sample, prediction in zip(samples, predictions):
-        state = random.getstate()
-        answer = parse_multi_choice_response(prediction)
-        used_random = random.getstate() != state
-        rows.append({
-            "id": sample["id"], "prediction": prediction,
-            "parsed_answer": answer, "target": sample["target"],
-            "correct": answer == sample["target"],
-            "parse_status": "random_fallback" if used_random else "parsed",
-            "metadata": sample["metadata"],
-        })
-    metrics = accuracy_metrics(rows, groups=("category", "subcategory"))
-    fallback_count = sum(row["parse_status"] == "random_fallback" for row in rows)
-    metrics.append(metric("random_fallback_count", fallback_count, len(rows), unit="count"))
-    return {"metrics": metrics, "samples": rows, "score_seed": config.get("score_seed", 0)}
+    return score_choices(samples, predictions, _choices, ("category", "subcategory"))

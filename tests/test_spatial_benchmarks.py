@@ -1,12 +1,12 @@
 import json
-import random
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from vlm_phys_eval.benchmarks import mindcube, paibench_u
+from vlm_phys_eval.benchmarks import erqa, mindcube, paibench_u
+from vlm_phys_eval.choice import parse_choice
 from vlm_phys_eval.data import read_jsonl
 
 
@@ -36,6 +36,75 @@ def mind_row(**changes):
     return row
 
 
+class ChoiceTests(unittest.TestCase):
+    def test_explicit_or_unique_choices_only(self):
+        options = {"A": "Left", "B": "A book", "C": "Right"}
+        for response in ["b.", "B)", "(B)", "[B]", "Option B", "B. A book", "A book",
+                         "I considered A.\nFinal answer: **B**", "The best answer is (B)",
+                         "A. Left\n<Answer>My answer is B</Answer>", r"\boxed{B}",
+                         "<think>Answer: A</think>B", "(B) is correct.", "B, because it moved."]:
+            with self.subTest(response=response):
+                self.assertEqual(parse_choice(response, options), "B")
+        for response in ["", "Cannot decide", "AB.", "A car is moving.", "Not A.", "A is not correct",
+                         "It could be (B)", "B or C", "(A) and (B)", "A. Left\nC. Right", "A. Right",
+                         "The wrong option is B", "I doubt the correct option is B", "The wrong answer is A",
+                         "B. A book\nFinal answer: D", "<answer>Unknown</answer>", "<think>B"]:
+            with self.subTest(response=response):
+                self.assertIsNone(parse_choice(response, options))
+        self.assertIsNone(parse_choice(r"Not \boxed{B}", options))
+        self.assertIsNone(parse_choice(r"\boxed{A} or B", options))
+        self.assertEqual(parse_choice(r"\[\boxed{B}\]", options), "B")
+        self.assertEqual(parse_choice("Answer: C. Right\n✅ Correct option: **C**", options), "C")
+        self.assertIsNone(parse_choice("LEFT", {"A": "Left", "B": "left"}))
+        self.assertEqual(parse_choice(".5", {"A": ".5", "B": "5"}), "A")
+
+    def test_mmmu_genotypes_require_case_when_options_differ_only_in_case(self):
+        options = {"A": "AA", "B": "Aa", "C": "Aa or AA", "D": "XAXA",
+                   "E": "XAXa", "F": "XAXA or XAXa", "G": "XaXa"}
+        for letter, genotype in options.items():
+            self.assertEqual(parse_choice(genotype, options), letter)
+            self.assertEqual(parse_choice(f"{letter}. {genotype}", options), letter)
+        self.assertIsNone(parse_choice("D. XAXa", options))
+        self.assertIsNone(parse_choice("xaxa", options))
+        self.assertEqual(parse_choice("B", {"A": "B", "B": "A"}), "B")
+
+    def test_math_operators_are_not_markdown(self):
+        options = {"A": "s", "B": "s+", "C": "s*"}
+        self.assertEqual(parse_choice("s*", options), "C")
+        self.assertIsNone(parse_choice("A. s*", options))
+        self.assertEqual(parse_choice("Therefore, the correct answer is:\n**(C) s***\n---", options), "C")
+
+    def test_erqa_point_options_accept_labels_and_coordinates(self):
+        for question, expected in [
+            ("You have the following options. A: [638 481] B: [643 397] C: [453 562] D: [518 394]", "[643 397]"),
+            ("Which point can be used to stir eggs? A) [633 567] B) [840 745] C) [715 223] D) [725 237]", "[840 745]"),
+        ]:
+            sample = {"id": "q", "target": "B", "metadata": {
+                "question": question + " Please answer directly with the letter only.",
+                "question_type": "point", "image_mode": "single",
+            }}
+            result = erqa.score([sample] * 4, ["B", expected, "B: " + expected, "A) " + expected], {})
+            self.assertEqual([r["parsed_answer"] for r in result["samples"]], ["B", "B", "B", None])
+
+    def test_erqa_letters_in_option_text(self):
+        question = "Notes? Choices: A. F-sharp. B. E. C. F. D. D. Please answer directly."
+        opts = erqa._choices({"metadata": {"question": question}})
+        self.assertEqual(opts, {"A": "F-sharp.", "B": "E.", "C": "F.", "D": "D."})
+        self.assertEqual(parse_choice("B. E", opts), "B")
+        self.assertEqual(parse_choice("E", opts), "B")
+
+    def test_erqa_choices_in_original_question(self):
+        question = ("Visible? Choices: A. No. B. Yes. "
+                    "Please answer directly with only the letter of the correct option and nothing else.")
+        sample = {"id": "q", "target": "B", "metadata": {
+            "question": question, "question_type": "spatial", "image_mode": "single",
+        }}
+        result = erqa.score([sample] * 4, ["Yes", "B. Yes.", "C", "A"], {})
+        self.assertEqual([r["parsed_answer"] for r in result["samples"]], ["B", "B", None, "A"])
+        self.assertEqual(result["metrics"][0]["value"], 50)
+        self.assertEqual(result["metrics"][-1]["value"], 1)
+
+
 class PAIBenchTests(unittest.TestCase):
     def test_official_prompt_and_video_protocol(self):
         sample = paibench_u.make_sample(pai_row(), 7, "/tmp/source")
@@ -52,29 +121,31 @@ class PAIBenchTests(unittest.TestCase):
                          "\nOnly give the best option.\nBest option: (")
         self.assertEqual(sample["metadata"]["subcategory"], "object motion")
 
-    def test_published_parser_and_random_fallback(self):
-        parse = paibench_u.parse_multi_choice_response
-        self.assertEqual(parse("D. A book"), "D")
-        self.assertEqual(parse("The best answer is (B)"), "B")
-        self.assertEqual(parse("I first considered A.\n\nFinal answer: C"), "C")
-        random.seed(11)
-        expected = random.choice(list("ABCDE"))
-        random.seed(11)
-        self.assertEqual(parse("cannot determine"), expected)
+    def test_outer_labels_survive_embedded_labels(self):
+        options = {"A": "B: Moving Down", "B": "A: Moving Up"}
+        sample = paibench_u.make_sample(pai_row(index2ans=options, answer="B"), 0, "/tmp")
+        self.assertEqual(paibench_u._choices(sample), options)
+        self.assertEqual(parse_choice("B. A: Moving Up", options), "B")
+        self.assertIsNone(parse_choice("A. A: Moving Up", options))
 
-    def test_category_aggregation_and_fallback_status(self):
+    def test_only_offered_choices_can_be_selected(self):
+        sample = paibench_u.make_sample(pai_row(), 0, "/tmp/source")
+        answers = ["D. A book", "a book", "D)", "C", "E", "Cannot determine"]
+        result = paibench_u.score([sample] * len(answers), answers, {})
+        self.assertEqual([r["parsed_answer"] for r in result["samples"]],
+                         ["D", "D", "D", None, None, None])
+
+    def test_category_aggregation_counts_invalid_responses_as_wrong(self):
         samples = [paibench_u.make_sample(pai_row(), 0, "/tmp/source"),
                    paibench_u.make_sample(pai_row(subcategory="object motion: second scenario"),
                                          1, "/tmp/source")]
         predictions = ["D. A book", "cannot determine"]
-        random.seed(0)  # Official fallback chooses D for this seed.
-        result = paibench_u.score(samples, predictions, {"score_seed": 0})
-        self.assertEqual(result["samples"][1]["parse_status"], "random_fallback")
-        self.assertEqual(result["samples"][0]["parse_status"], "parsed")
+        result = paibench_u.score(samples, predictions, {})
+        self.assertIsNone(result["samples"][1]["parsed_answer"])
         metrics = {(row["name"], row["group"]): row for row in result["metrics"]}
         self.assertEqual(metrics["accuracy", "subcategory/object motion"]["n"], 2)
-        self.assertEqual(metrics["accuracy", "overall"]["value"], 100.0)
-        self.assertEqual(metrics["random_fallback_count", "overall"]["value"], 1)
+        self.assertEqual(metrics["accuracy", "overall"]["value"], 50.0)
+        self.assertEqual(metrics["unparsed_count", "overall"]["value"], 1)
 
     def test_prepare_reads_published_parquet_schema(self):
         import pyarrow as pa
@@ -115,13 +186,18 @@ class MindCubeTests(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(sample["messages"]))
         self.assertNotIn("gt_answer", json.dumps(sample["messages"]))
 
-    def test_exact_official_answer_priority(self):
-        parse = mindcube.extract_answer
-        self.assertEqual(parse("A. Left\n<Answer>My answer is B</Answer>"), "A")
-        self.assertEqual(parse("A. Left\nC. Front"), "C")
-        self.assertEqual(parse("<Answer>My answer is B</Answer>"), "B")
-        self.assertEqual(parse("<answer>C. Front</answer>"), "C")
-        self.assertIsNone(parse("unable to determine"))
+    def test_damaged_markup_requires_one_consistent_answer(self):
+        choices = {"A": "Yes", "B": "No"}
+        for text in ("<B. No</answer>", "<B. No>", "<B. No</B>"):
+            self.assertEqual(parse_choice(text, choices), "B")
+        for text in ("<B. Yes</B>", "<A. No</answer>", "<B. No</A>", "<B. No><A. Yes>"):
+            self.assertIsNone(parse_choice(text, choices))
+
+    def test_example_options_are_not_offered_choices(self):
+        sample = mindcube.make_sample(mind_row(question="Where? A. Left B. Right", gt_answer="B"), "/tmp")
+        predictions = ["A. Left\n<answer>B. Right</answer>", "Right", "Front", "C", "D. Behind"]
+        result = mindcube.score([sample] * len(predictions), predictions, {})
+        self.assertEqual([r["parsed_answer"] for r in result["samples"]], ["B", "B", None, None, None])
 
     def test_aroundnew_and_around_are_one_group(self):
         samples = [mindcube.make_sample(mind_row(id="aroundnew_scene_q0"), "/tmp/source"),

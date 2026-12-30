@@ -1,6 +1,5 @@
 import json
 import os
-import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,19 +51,21 @@ class ParallelTests(unittest.TestCase):
             samples = []
             for i, count in enumerate([1, 3, 1, 2, 2, 4]):
                 content = [{"type": "image", "path": "unused"}] * count
-                content.append({"type": "text", "text": str(i)})
+                answer = "ABCDAB"[i]
+                content.append({"type": "text", "text": answer})
                 samples.append({"id": str(i), "messages": [{"role": "user", "content": content}],
-                                "target": str(i), "metadata": {"question_type": "x", "image_mode": "multi"}})
+                                "target": answer, "metadata": {"question_type": "x", "image_mode": "multi",
+                                "question": "Choices: A. red B. blue C. black D. white"}})
             write_jsonl(root / "samples.jsonl", samples)
             suite = {"benchmarks": [
-                {"name": name, "protocol": "test", "data_dir": path, "score_seed": 0, "generation": {}}
+                {"name": name, "protocol": "test", "data_dir": path, "generation": {}}
                 for name in ("erqa", "lingoqa")
             ]}
             config = {"name": "echo", "adapter": f"{__name__}:EchoModel", "directory": path}
 
             def judge(rows, predictions, bench):
                 self.assertEqual({p.stem for p in root.glob("*.closed")}, {"3", "7"})
-                self.assertEqual(predictions, ["0", "1", "2", "3", "4"])
+                self.assertEqual(predictions, list("ABCDA"))
                 return {"metrics": [metric("score", 100, len(rows))]}
 
             with patch("vlm_phys_eval.benchmarks.lingoqa.score", side_effect=judge):
@@ -90,12 +91,27 @@ class RunnerTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "--output"):
                         evaluate({"benchmarks": []}, {"name": "fake"}, output, limit)
 
+    def test_resuming_cannot_mix_base_or_merged_weights_without_lora(self):
+        with tempfile.TemporaryDirectory() as path:
+            output = Path(path) / "results.json"
+            output.write_text(json.dumps({"model_config": {"model_path": "base-4b"}, "benchmarks": {}}))
+            with self.assertRaisesRegex(ValueError, "Different model weights"):
+                evaluate({"benchmarks": []}, {"model_path": "base-8b"}, output)
+
+    def test_partial_rerun_cannot_mix_old_and_new_protocols(self):
+        suite = load_suite(Path(__file__).parents[1] / "configs/full.yaml", ["mme"])
+        with tempfile.TemporaryDirectory() as path:
+            output = Path(path) / "results.json"
+            output.write_text(json.dumps({"benchmarks": {"erqa": {"protocol": "old"}}}))
+            with self.assertRaisesRegex(ValueError, "erqa scoring protocol"):
+                evaluate(suite, {"name": "fake"}, output)
+
     def test_evaluate_fails_fast_when_prepared_data_missing_without_loading_model(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
             suite = {
                 "output_root": str(root / "outputs"),
-                "benchmarks": [{"name": "missing", "protocol": "p", "data_dir": str(root / "missing"), "score_seed": 0, "generation": {}}],
+                "benchmarks": [{"name": "missing", "protocol": "p", "data_dir": str(root / "missing"), "generation": {}}],
             }
             with patch("vlm_phys_eval.runner.registry.model", side_effect=AssertionError("model loaded despite missing data")):
                 with self.assertRaises(FileNotFoundError):
@@ -126,8 +142,8 @@ class RunnerTests(unittest.TestCase):
             suite = {
                 "output_root": str(root / "outputs"),
                 "benchmarks": [
-                    {"name": "first", "protocol": "p1", "data_dir": str(root / "data/first"), "score_seed": 0, "generation": {}},
-                    {"name": "second", "protocol": "p2", "data_dir": str(root / "data/second"), "score_seed": 0, "generation": {}},
+                    {"name": "first", "protocol": "p1", "data_dir": str(root / "data/first"), "generation": {}},
+                    {"name": "second", "protocol": "p2", "data_dir": str(root / "data/second"), "generation": {}},
                 ],
             }
             output = root / "results.json"
@@ -158,7 +174,7 @@ class RunnerTests(unittest.TestCase):
             with patch("vlm_phys_eval.runner.registry.model", side_effect=AssertionError("model loaded unnecessarily")):
                 evaluate(suite, {"name": "fake"}, output)
 
-    def test_gpu_scorer_runs_after_model_close_and_seeds_after_import(self):
+    def test_gpu_scorer_runs_after_model_close(self):
         model = FakeModel()
 
         class GpuScoredBench:
@@ -169,7 +185,6 @@ class RunnerTests(unittest.TestCase):
 
             def score(self, samples, predictions, config):
                 self.model_closed_during_score = model.closed
-                self.random_draw = random.random()
                 return {"metrics": [metric("accuracy", 50.0, len(samples))], "samples": []}
 
         with tempfile.TemporaryDirectory() as path:
@@ -181,20 +196,15 @@ class RunnerTests(unittest.TestCase):
             suite = {
                 "output_root": str(root / "outputs"),
                 "benchmarks": [
-                    {"name": "gpu_bench", "protocol": "p", "data_dir": str(root / "data/gpu_bench"), "score_seed": 0, "generation": {}},
+                    {"name": "gpu_bench", "protocol": "p", "data_dir": str(root / "data/gpu_bench"), "generation": {}},
                 ],
             }
             bench = GpuScoredBench()
 
-            def import_benchmark(name):
-                random.seed(42)  # Simulates upstream modules that seed on import.
-                return bench
-
             output = root / "results.json"
-            with patch("vlm_phys_eval.runner.registry.model", return_value=model), patch("vlm_phys_eval.runner.registry.benchmark", side_effect=import_benchmark):
+            with patch("vlm_phys_eval.runner.registry.model", return_value=model), patch("vlm_phys_eval.runner.registry.benchmark", return_value=bench):
                 evaluate(suite, {"name": "fake"}, output)
             self.assertTrue(bench.model_closed_during_score)
-            self.assertEqual(bench.random_draw, random.Random(0).random())
             saved = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(saved["benchmarks"]["gpu_bench"]["metrics"][0]["value"], 50.0)
 
@@ -220,6 +230,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["batch_size"], 4)
 
     def test_fps_sampling_preserves_indices_and_pre_cap_count(self):
+        self.assertEqual(frame_indices(1, 30, {"fps": 1, "frame_factor": 2}), ([0], 1))
         self.assertEqual(frame_indices(120, 30, {"mode": "fps", "fps": 1, "frame_factor": 2, "min_frames": 4, "max_frames": 768}), ([0, 40, 79, 119], 4))
         # The PAI HF path samples at 2 fps, then caps that sequence, using floor
         # indices for the second selection rather than resampling the source.

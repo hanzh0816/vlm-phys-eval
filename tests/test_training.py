@@ -78,12 +78,12 @@ class TrainingTests(unittest.TestCase):
         run = self.run_dir
         output = run / "results.json"
         model = {"name": "test", "adapter_path": str(run / "checkpoint-50")}
-        benchmarks = {"quantiphy": {"n": 158}}
+        benchmarks = {"quantiphy": {"n": 158, "protocol": "p"}}
         write_json(output, {"model_config": model, "benchmarks": benchmarks,
                             "experiment": {"training": {"steps": 27, "seed": 42}}})
         write_json(run / "config.json", {"effective_batch_size": 128})
         with patch("vlm_phys_eval.runner.registry.model") as load:
-            evaluate({"benchmarks": [{"name": "quantiphy"}]}, model, output)
+            evaluate({"benchmarks": [{"name": "quantiphy", "protocol": "p"}]}, model, output)
             load.assert_not_called()
         saved = json.loads(output.read_text())
         self.assertEqual(saved["benchmarks"], benchmarks)
@@ -94,7 +94,7 @@ class TrainingTests(unittest.TestCase):
         run = self.run_dir
         output = run / "results.json"
         model = {"name": "test", "adapter_path": str(run / "checkpoint-50")}
-        bench = {"name": "quantiphy", "data_dir": str(run), "score_seed": 0, "protocol": "p"}
+        bench = {"name": "quantiphy", "data_dir": str(run), "protocol": "p"}
         suite = {"benchmarks": [bench]}
         write_jsonl(run / "samples.jsonl", [{"id": i} for i in range(158)])
         write_json(run / "config.json", {"learning_rate": 1e-4})

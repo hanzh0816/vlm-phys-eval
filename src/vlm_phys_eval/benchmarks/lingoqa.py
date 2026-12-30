@@ -1,4 +1,4 @@
-"""LingoQA evaluation split and the official local Lingo-Judge metric.
+"""LingoQA evaluation split and local Lingo-Judge scoring.
 
 Scoring protocol: wayveai/LingoQA@39d86b14b681cbb766aaa32cbb2d4a8f5a0ed636.
 The model answers the original question greedily with up to 512 new tokens.
@@ -8,7 +8,7 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-from ..common import metric, predict_once
+from ..common import metric, predict_once, strip_thinking
 from ..data import extract, hf_snapshot, write_jsonl
 
 
@@ -76,8 +76,8 @@ predict = predict_once
 
 
 def judge_inputs(question, references, prediction, cls_token):
-    """Only answers and predictions are lowercased, exactly as upstream."""
-    prediction = str(prediction).lower().strip()
+    """Give the judge the visible answer without hidden reasoning tokens."""
+    prediction = strip_thinking(prediction).lower().strip()
     return [f"{cls_token}\nQuestion: {question}\nAnswer: {str(reference).lower().strip()}\nStudent: {prediction}"
             for reference in references]
 
@@ -117,7 +117,8 @@ def score_from_logits(samples, predictions, logits):
                        else math.exp(best) / (1 + math.exp(best)))
         rows.append({"id": sample["id"], "prediction": prediction, "target": sample["target"],
                      "reference_logits": reference_logits, "score": best, "probability": probability,
-                     "correct": best > 0, "metadata": sample["metadata"]})
+                     "correct": bool(strip_thinking(prediction).strip()) and best > 0,
+                     "metadata": sample["metadata"]})
     return {"metrics": [metric("lingo_judge_accuracy", 100 * sum(row["correct"] for row in rows) / len(rows), len(rows))],
             "samples": rows}
 

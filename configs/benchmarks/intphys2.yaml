@@ -1,5 +1,5 @@
 name: intphys2
-protocol: official-transformers-main-1fps-3prompts-2repeats
+protocol: v2-intphys2-main-1fps-3prompts-2repeats-mean
 repeats: [1, 2]
 generation:
   max_new_tokens: 512

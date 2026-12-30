@@ -528,7 +528,7 @@
   <header class="hero">
     <h1>vlm-phys-eval 项目架构与使用文档</h1>
     <p class="hero-sub">
-      全量评测涵盖四类能力、八个基准。每次运行评测一个模型，所有可见 GPU 共同处理当前基准。主进程按原题序汇总预测，按各基准的官方规则计分，并将结果写入同一个 JSON 文件。
+      全量评测涵盖四类能力、八个基准。每次运行评测一个模型，所有可见 GPU 共同处理当前基准。主进程按原题序汇总预测，采用 <a href="protocols.md">v2 评分规则</a>，将结果写入同一个 JSON 文件。
     </p>
     <div class="kpi-row">
       <div class="kpi">
@@ -537,7 +537,7 @@
       </div>
       <div class="kpi">
         <strong>8 个模块</strong>
-        <span>彼此独立的 Benchmark 实现（QuantiPhy / IntPhys 2 / ERQA / PAI / MindCube / MMMU / MME / LingoQA）</span>
+        <span>QuantiPhy / IntPhys 2 / ERQA / PAI-Bench-U / MindCube / MMMU / MME / LingoQA</span>
       </div>
       <div class="kpi">
         <strong>批量推理</strong>
@@ -545,7 +545,7 @@
       </div>
       <div class="kpi">
         <strong>1 个文件</strong>
-        <span>每跑完一个 benchmark 即更新同一结果 JSON，重跑自动跳过已完成项</span>
+        <span>每完成一项评分就更新结果文件，按相同协议续评时跳过已完成项。</span>
       </div>
     </div>
   </header>
@@ -599,7 +599,7 @@
             <!-- 4A -->
             <rect x="652" y="12" width="222" height="96" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
             <text x="763" y="37" text-anchor="middle" font-size="13" font-weight="700" fill="#6d28d9">4A. CPU 评分项（7 个）</text>
-            <text x="763" y="58" text-anchor="middle" font-size="11" fill="#475569">random.seed(score_seed)</text>
+            <text x="763" y="58" text-anchor="middle" font-size="11" fill="#475569">提取明确答案并按基准计分</text>
             <text x="763" y="76" text-anchor="middle" font-size="11" fill="#475569">推理完立即调 bench.score()</text>
             <text x="763" y="94" text-anchor="middle" font-size="11" font-weight="600" fill="#6d28d9">剔除逐题明细，立即写回 JSON</text>
 
@@ -629,7 +629,7 @@
 
             <!-- Rerun loop -->
             <path d="M 1010 190 L 1010 264 L 93 264 L 93 136" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arw)"/>
-            <text x="550" y="283" text-anchor="middle" font-size="11.5" fill="#64748b">中断后使用相同 --output 重跑：步骤 1 读取已有结果并跳过已完成 benchmark</text>
+            <text x="550" y="283" text-anchor="middle" font-size="11.5" fill="#64748b">中断后用相同 --output 重跑，程序核对评分协议并跳过已完成的基准</text>
           </svg>
         </div>
       </div>
@@ -644,7 +644,7 @@
             <text x="30" y="62" font-size="12" fill="#334155">1. 定义提示词与图文顺序（messages）</text>
             <text x="30" y="83" font-size="12" fill="#334155">2. 定义视频抽帧参数（sampling）与像素预算</text>
             <text x="30" y="104" font-size="12" fill="#334155">3. 每题生成次数（IntPhys 2 六次，QuantiPhy 最多五次）</text>
-            <text x="30" y="125" font-size="12" fill="#334155">4. 独占 target、metadata、官方解析器与指标计算</text>
+            <text x="30" y="125" font-size="12" fill="#334155">4. 使用 target 和 metadata 解析答案、计算指标</text>
             <text x="30" y="149" font-size="11" font-weight="600" fill="#5b21b6">约束：评测标准与具体模型实现完全解耦</text>
 
             <rect x="420" y="24" width="280" height="128" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,3"/>
@@ -706,9 +706,9 @@
                 <td><code>runner.py</code>、<code>benchmarks/lingoqa.py</code></td>
               </tr>
               <tr>
-                <td>官方随机回退结果可复现</td>
-                <td>先 <code>registry.benchmark(name)</code> 导入模块，再于 <code>_score()</code> 中 <code>random.seed(score_seed)</code>，避免 <code>mmmu_eval.py</code> 导入期 <code>random.seed(42)</code> 覆盖配置种子。</td>
-                <td><code>runner.py:_score</code>、<code>vendor/mmmu_eval.py</code></td>
+                <td>隔离新旧评分协议</td>
+                <td>当前只使用 v2 评分规则。Git 标签 <code>official_eval</code> 保留旧版实现。升级后用新文件重新评测。已有成绩的协议与套件不一致时，程序会拒绝续评，即使本次只选择了其他基准。</td>
+                <td><code>config.py</code>、<code>runner.py</code></td>
               </tr>
             </tbody>
           </table>
@@ -741,9 +741,9 @@
             <span style="text-align:right;font-variant-numeric:tabular-nums;">8 个文件</span>
           </div>
           <div class="bar-row">
-            <span><strong>官方解析器与提示词</strong></span>
-            <div class="bar-track"><div class="bar-fill" style="width:46.15%;background:#64748b;"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums;">6 个文件</span>
+            <span><strong>答案解析与提示词</strong></span>
+            <div class="bar-track"><div class="bar-fill" style="width:23.08%;background:#64748b;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">3 个文件</span>
           </div>
           <div class="bar-row">
             <span><strong>YAML 配置</strong></span>
@@ -752,8 +752,8 @@
           </div>
           <div class="bar-row">
             <span><strong>单元测试</strong></span>
-            <div class="bar-track"><div class="bar-fill" style="width:53.85%;background:#0d9488;"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums;">7 个文件</span>
+            <div class="bar-track"><div class="bar-fill" style="width:69.23%;background:#0d9488;"></div></div>
+            <span style="text-align:right;font-variant-numeric:tabular-nums;">9 个文件</span>
           </div>
         </div>
       </div>
@@ -773,7 +773,7 @@
       <!-- 8 Benchmarks -->
       <div class="card">
         <div class="toolbar">
-          <div class="card-label" style="margin:0;"><span class="tag tag-purple">8 个 Benchmark</span> 按能力分类筛选，查看输入协议、推理次数、官方解析器与输出指标</div>
+          <div class="card-label" style="margin:0;"><span class="tag tag-purple">8 个基准</span> 按能力筛选，查看输入、推理次数、评分规则和输出指标</div>
           <div class="btn-group" id="bench-filter">
             <button class="pill-btn active" data-cat="all">全部（8）</button>
             <button class="pill-btn" data-cat="spatial">3D 场景感知（2）</button>
@@ -783,6 +783,7 @@
           </div>
         </div>
 
+        <p>所有基准都忽略 <code>&lt;think&gt;</code> 中的推理内容。选择题只识别当前题目给出的选项。选择题和二分类题无法解析时计错，保留在准确率的分母中。</p>
         <div class="grid-2" id="bench-grid">
           <article class="sub-box bench-card" data-cat="motion">
             <div class="bench-head">
@@ -795,9 +796,9 @@
             </div>
             <ul class="bench-list">
               <li><strong>输入：</strong>最多 16 帧等距 JPEG 图像按序置于题前；仅 3D 题附加 <code>depth_info</code>。</li>
-              <li><strong>推理：</strong>解析出 <code>NaN</code> 才重答（最多 5 次）；解析为 <code>0</code> 立即停止（计 invalid）。</li>
-              <li><strong>解析器：</strong><code>vendor/quantiphy_parser.py</code>（原样保留单位清除顺序与绝对值）。</li>
-              <li><strong>指标：</strong><code>mra_average</code>（S2/D2/S3/D3 宏平均）、四类及背景/对象分组 MRA、<code>invalid_percentage</code>、<code>official</code>。</li>
+              <li><strong>推理</strong>　无法解析或单位不兼容时重试，每题总计最多生成 5 次。零值无效，立即停止。</li>
+              <li><strong>解析</strong>　按题目指定的单位换算并取绝对值。要求 <code>cm/s²</code> 时，<code>-9 cm/s^2</code> 和 <code>-0.09 m/s²</code> 都得到 9。</li>
+              <li><strong>指标</strong>　单题 MRA 为相对误差严格小于各阈值的比例。<code>mra_average</code> 对 S2、D2、S3、D3 等权平均，另报各类及背景、对象分组 MRA 和 <code>invalid_percentage</code>。</li>
             </ul>
           </article>
 
@@ -813,8 +814,8 @@
             <ul class="bench-list">
               <li><strong>输入：</strong>视频块 <code>1 FPS</code>（偶数帧，4–768 帧），经 <code>media.read_video()</code> 抽帧。</li>
               <li><strong>推理：</strong>每段视频使用三条官方系统提示词，每条提示词生成两次，共得到六份回答。</li>
-              <li><strong>解析器：</strong>模块内官方大小写敏感子串匹配（<code>yes/Yes</code> 优先于 <code>no/No</code>，<code>1</code> 优先于 <code>0</code>）。</li>
-              <li><strong>指标：</strong>6 次 trial 的 accuracy/invalid、各分组独立最优 trial accuracy 与 <code>selected_trials</code>。</li>
+              <li><strong>解析</strong>　三条提示依次要求 Yes/No、1/0、Yes/No。英文答案不区分大小写，数字必须独立。无法解析时计错。</li>
+              <li><strong>指标</strong>　列出每次试验的准确率和无效率。总体及各分组的准确率均取六次试验的平均值。</li>
             </ul>
           </article>
 
@@ -830,8 +831,8 @@
             <ul class="bench-list">
               <li><strong>输入：</strong>由官方 TFRecord 解码，按 <code>visual_indices</code> 字符偏移穿插图片与文字。</li>
               <li><strong>推理：</strong><code>predict_once</code>（<code>max_new_tokens: 300</code>）。</li>
-              <li><strong>解析器：</strong>官方精确匹配 <code>text.replace(".", "").strip().lower()</code>。</li>
-              <li><strong>指标：</strong>overall、<code>question_type</code>（官方首个标签）、<code>image_mode</code>（单图/多图）accuracy。</li>
+              <li><strong>解析</strong>　接受明确的选项字母或唯一匹配的选项全文。<code>The answer is A.</code> 与 <code>(A)</code> 都表示 A。</li>
+              <li><strong>指标</strong>　总体、题型首个标签和单图、多图的准确率，以及 <code>unparsed_count</code>。</li>
             </ul>
           </article>
 
@@ -847,8 +848,8 @@
             <ul class="bench-list">
               <li><strong>输入：</strong>2 FPS 偶帧（4–768）后均匀截断至 32 帧，按截断前帧数计算 <code>total_pixels_budget</code>。</li>
               <li><strong>推理：</strong><code>predict_once</code>（<code>max_new_tokens: 32, num_beams: 1</code>）。</li>
-              <li><strong>解析器：</strong><code>vendor/paibench_u_parser.py</code> + <code>lmms_mcq_extract.py</code>（失败随机选 A–E，并用 <code>random.getstate()</code> 计数）。</li>
-              <li><strong>指标：</strong>overall、<code>category</code>、<code>subcategory</code> accuracy、<code>random_fallback_count</code>、<code>score_seed</code>。</li>
+              <li><strong>解析</strong>　按题目给出的选项识别字母或唯一匹配的选项全文。提示词以左括号结尾，<code>B)</code> 也表示 B。未解析的回答计错。</li>
+              <li><strong>指标</strong>　总体、类别和子类别准确率，以及 <code>unparsed_count</code>。</li>
             </ul>
           </article>
 
@@ -864,7 +865,7 @@
             <ul class="bench-list">
               <li><strong>输入：</strong>2–4 张多视角图片按发布顺序放于题前 + 内联的官方 <code>Raw-QA</code> 模板。</li>
               <li><strong>推理：</strong><code>predict_once</code>（<code>max_new_tokens: 4096</code>）。</li>
-              <li><strong>解析器：</strong><code>vendor/mindcube_answer.py</code>（多级正则优先级提取 A–E）。</li>
+              <li><strong>解析</strong>　从本题选项中识别明确的字母或唯一匹配的选项全文。<code>A or B</code> 和超出选项范围的字母均计错。</li>
               <li><strong>指标：</strong>overall、Among / Around（合并 aroundnew）/ Rotation accuracy 与 <code>unparsed_count</code>。</li>
             </ul>
           </article>
@@ -880,9 +881,9 @@
             </div>
             <ul class="bench-list">
               <li><strong>输入：</strong>按 <code>&lt;image 1..7&gt;</code> 原位图文交错，模板从 <code>vendor/mmmu_prompt.yaml</code> 模块级一次载入。</li>
-              <li><strong>推理：</strong><code>predict_once</code>（<code>max_new_tokens: 128</code>）。</li>
-              <li><strong>解析器：</strong><code>vendor/mmmu_eval.py</code>（选择题含官方随机选，开放题做数字提取与两位小数归一化）。</li>
-              <li><strong>指标：</strong>overall、6 领域、30 学科与 <code>question_type</code> accuracy。</li>
+              <li><strong>推理：</strong><code>predict_once</code>（<code>max_new_tokens: 2048</code>）。</li>
+              <li><strong>解析</strong>　选择题与 ERQA 共用规则。开放题比较完整的最终答案，支持多个参考答案和等值数值，如 <code>1/4</code> 与 <code>25%</code>。</li>
+              <li><strong>指标</strong>　总体、六个领域、30 个学科及各题型的准确率，以及 <code>unparsed_count</code>。</li>
             </ul>
           </article>
 
@@ -898,8 +899,8 @@
             <ul class="bench-list">
               <li><strong>输入：</strong>单图 + 官方原题 Yes/No 问句（每图对应两题）。</li>
               <li><strong>推理：</strong><code>predict_once</code>（<code>max_new_tokens: 16</code>）。</li>
-              <li><strong>解析器：</strong>直接 lowercase 不 strip，检查前 4 个字符（与官方 <code>calculation.py</code> 一致）。</li>
-              <li><strong>指标：</strong>14 任务 <code>acc</code> / <code>acc_plus</code> / <code>score</code>、Perception 与 Cognition 总分及 <code>official</code> 混淆矩阵。</li>
+              <li><strong>解析</strong>　识别明确的 Yes/No，忽略大小写与首尾空白。<code>none</code> 无法解析，计错。</li>
+              <li><strong>指标</strong>　<code>acc</code> 按题统计。<code>acc_plus</code> 仅统计有完整题对的图片，两题都答对才得分。两项百分数之和为任务分，分别汇总感知与认知得分。</li>
             </ul>
           </article>
 
@@ -915,7 +916,7 @@
             <ul class="bench-list">
               <li><strong>输入：</strong>原序 5 帧图 + 原题（官方 2 条参考答案合并为 1 题）。</li>
               <li><strong>推理</strong>　<code>predict_once</code> 对原题贪心解码，每题最多生成 512 个 token（<code>max_new_tokens: 512</code>）。</li>
-              <li><strong>评分</strong>　评测模型释放后，<code>Lingo-Judge</code> 每批最多评 32 题，裁判分词器的输入上限为 128 个 token。每题取两条参考答案对应的较大 logit，大于 0 时判对。</li>
+              <li><strong>评分</strong>　去掉推理内容后为空的回答计错。评测模型释放后，<code>Lingo-Judge</code> 每批最多评 32 题，裁判输入上限为 128 个 token。两条参考答案对应的最大 logit 大于 0 时判对。</li>
               <li><strong>指标：</strong><code>lingo_judge_accuracy</code>。</li>
             </ul>
           </article>
@@ -1036,11 +1037,12 @@ answers: list[str] = model.generate_batch(
         <button class="tab" data-tab="env">数据目录与测试</button>
       </div>
 
+      <p>当前统一使用 v2 评分规则。旧版实现保存在 Git 标签 <code>official_eval</code>。请将新结果写入独立文件，分开导出和比较新旧分数。</p>
       <!-- Tab 1 -->
       <div class="pane active" id="pane-run">
         <div class="code-block">
           <div class="code-bar"><span>安装 Transformers 评测环境（Python 3.11 及以上）</span><button class="copy-btn" data-copy="c-install">复制</button></div>
-          <pre id="c-install">cd ~/code/vlm-phys-eval
+          <pre id="c-install"># 在项目根目录执行
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -e .</pre>
@@ -1051,28 +1053,28 @@ python3 -m pip install -e .</pre>
           <pre id="c-run"># 1. 小样本检查（每个 benchmark 前 2 题）
 CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml \
-  --limit 2 --output outputs/smoke-base.json
+  --limit 2 --output outputs/v2/smoke-base.json
 
 # 2. 八张卡共同评测全部基准，每张卡每批最多处理两条样本
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
   --model configs/models/base.yaml --batch-size 2 \
-  --output outputs/base-full.json
+  --output outputs/v2/base-full.json
 
 # 3. 在全部可见 GPU 上评测 MJCF-Full
 vlm-phys-eval \
   --model configs/models/finetuned.yaml \
-  --output outputs/rgbd-to-mjcf-lora.json
+  --output outputs/v2/rgbd-to-mjcf-lora.json
 
 # 4. 只评测部分 benchmark（按传入顺序执行；拼写错误直接报错）
 CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml \
   --bench quantiphy --bench mme --bench lingoqa \
-  --output outputs/subset.json</pre>
+  --output outputs/v2/subset.json</pre>
         </div>
 
         <div class="code-block">
           <div class="code-bar"><span>在独立环境安装 vLLM 0.19.0 和 PyTorch 2.10.0（cu128）</span><button class="copy-btn" data-copy="c-vllm-install">复制</button></div>
-          <pre id="c-vllm-install">cd ~/code/vlm-phys-eval
+          <pre id="c-vllm-install"># 在项目根目录执行
 python3.11 -m venv .venv-vllm
 source .venv-vllm/bin/activate
 python3 -m pip install uv
@@ -1084,19 +1086,19 @@ uv pip install --torch-backend=cu128 -e '.[vllm]'</pre>
           <div class="code-bar"><span>vLLM · 四卡试跑 MME 前 128 题</span><button class="copy-btn" data-copy="c-vllm-mme">复制</button></div>
           <pre id="c-vllm-mme">CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
   --model configs/models/vllm.yaml --bench mme --limit 128 \
-  --output outputs/smoke-mme-uni.json</pre>
+  --output outputs/v2/smoke-mme-uni.json</pre>
         </div>
         <div class="code-block">
           <div class="code-bar"><span>vLLM · 四卡评测基础模型的全部八项</span><button class="copy-btn" data-copy="c-vllm">复制</button></div>
           <pre id="c-vllm">CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
-  --model configs/models/vllm.yaml --output outputs/base-uni.json</pre>
+  --model configs/models/vllm.yaml --output outputs/v2/base-uni.json</pre>
         </div>
         <div class="code-block">
           <div class="code-bar"><span>vLLM · 八卡评测同一份 LoRA 的全部八项</span><button class="copy-btn" data-copy="c-vllm-lora">复制</button></div>
           <pre id="c-vllm-lora">CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
   --model configs/models/vllm.yaml --batch-size 4 \
   --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-190 \
-  --output outputs/mjcf-full-190-uni.json</pre>
+  --output outputs/v2/mjcf-full-190-uni.json</pre>
         </div>
         <p>每次评测只需启动一条命令。程序默认使用本机所有可见 GPU，可以用 <code>CUDA_VISIBLE_DEVICES</code> 选择其中几张。每张卡都需要容纳完整模型和本批次的输入。多图题或长视频占用的显存较多时，可调小 <code>--batch-size</code>。切换引擎时使用独立的输出文件。</p>
         <div class="table-wrap">
@@ -1104,7 +1106,7 @@ uv pip install --torch-backend=cu128 -e '.[vllm]'</pre>
             <thead><tr><th>参数</th><th>必填</th><th>说明</th></tr></thead>
             <tbody>
               <tr><td><code>--model</code></td><td>是</td><td>模型 YAML 路径（如 <code>configs/models/base.yaml</code>）</td></tr>
-              <tr><td><code>--output</code></td><td>否</td><td>结果 JSON 路径（默认 <code>outputs/&lt;model_name&gt;.json</code>）；重跑同一路径自动跳过已写入项</td></tr>
+              <tr><td><code>--output</code></td><td>否</td><td>结果 JSON 路径，默认 <code>outputs/&lt;model_name&gt;.json</code>。相同协议续评时跳过已写入项。</td></tr>
               <tr><td><code>--suite</code></td><td>否</td><td>套件 YAML，默认 <code>configs/full.yaml</code></td></tr>
               <tr><td><code>--bench</code></td><td>否</td><td>选择单个 benchmark，可重复传入多项</td></tr>
               <tr><td><code>--adapter</code></td><td>否</td><td>覆盖配置中的 <code>adapter_path</code> 并自动追加目录名到 <code>model.name</code></td></tr>
@@ -1168,14 +1170,15 @@ dtype: bfloat16</pre>
           <div class="code-bar"><span>运行评测</span><button class="copy-btn" data-copy="c-run2">复制</button></div>
           <pre id="c-run2">CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/my_vlm.yaml \
-  --output outputs/my-vlm-ckpt.json</pre>
+  --output outputs/v2/my-vlm-ckpt.json</pre>
         </div>
       </div>
 
       <!-- Tab 3 -->
       <div class="pane" id="pane-result">
+        <p>结果保存各基准的协议、样本数和汇总指标。QuantiPhy 和 MME 保留 <code>official</code> 字段名以兼容导出格式，评分规则由 <code>protocol</code> 标识。</p>
         <div class="code-block">
-          <div class="code-bar"><span>单个结果文件 outputs/base-full.json 示例</span><button class="copy-btn" data-copy="c-json">复制</button></div>
+          <div class="code-bar"><span>结果结构节选 · outputs/v2/base-full.json · 数值仅作示例</span><button class="copy-btn" data-copy="c-json">复制</button></div>
           <pre id="c-json">{
   "model": "qwen3-vl-4b-base",
   "model_config": {
@@ -1190,7 +1193,7 @@ dtype: bfloat16</pre>
   "limit": null,
   "benchmarks": {
     "quantiphy": {
-      "protocol": "original-zero-shot-uniform-16-frames",
+      "protocol": "v2-quantiphy-zero-shot-uniform-16-frames",
       "n": 158,
       "metrics": [
         {"name": "invalid_percentage", "group": "overall", "value": 3.16, "unit": "percent", "n": 158},
@@ -1199,14 +1202,15 @@ dtype: bfloat16</pre>
       "official": {"invalid_percentage": 3.16, "mra_average": 0.4125, "mra_S2": 0.4810}
     },
     "intphys2": {
-      "protocol": "official-transformers-main-1fps-3prompts-2repeats",
+      "protocol": "v2-intphys2-main-1fps-3prompts-2repeats-mean",
       "n": 1012,
-      "metrics": ["..."],
-      "selected_trials": {"overall": {"trial": "p0/r1", "prompt": 0, "repeat": 1, "value": 58.2, "n": 1012}},
-      "aggregation": "independent best trial per metric; ties use first prompt/repeat"
+      "metrics": [
+        {"name": "accuracy", "group": "overall", "value": 50.0, "unit": "percent", "n": 1012}
+      ],
+      "aggregation": "mean accuracy across prompts and repeats"
     },
     "lingoqa": {
-      "protocol": "official-lingo-judge-project-greedy-question-max512",
+      "protocol": "v2-lingo-judge-greedy-question-max512",
       "n": 500,
       "metrics": [
         {"name": "lingo_judge_accuracy", "group": "overall", "value": 64.4, "unit": "percent", "n": 500}
@@ -1219,7 +1223,7 @@ dtype: bfloat16</pre>
         <p>将全量评测结果导出为一行 JSON，复制到 <a href="https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site">PhysSpec · VLM 评测看板</a>。下例沿用上面的结果文件，<code>--name</code> 指定方法名，<code>--base-model</code> 指定基础模型。</p>
         <div class="code-block">
           <div class="code-bar"><span>导出 Base 的评测结果</span><button class="copy-btn" data-copy="c-export">复制</button></div>
-          <pre id="c-export">python3 scripts/print_result.py outputs/base-full.json \
+          <pre id="c-export">python3 scripts/print_result.py outputs/v2/base-full.json \
   --name Base --base-model Qwen3-VL-4B-Instruct</pre>
         </div>
         <p>导出脚本将基础模型名称写入 <code>experiment.base_model</code>，不改变原文件。省略 <code>--base-model</code> 时，脚本保留结果中已有的字段值。旧结果没有此字段时仍可导入。</p>
@@ -1248,7 +1252,7 @@ dtype: bfloat16</pre>
 
         <div class="code-block" style="margin-top:16px;">
           <div class="code-bar"><span>单元测试命令</span><button class="copy-btn" data-copy="c-test">复制</button></div>
-          <pre id="c-test">cd ~/code/vlm-phys-eval
+          <pre id="c-test"># 在项目根目录执行
 python3 -m unittest discover -s tests -v</pre>
         </div>
       </div>
@@ -1273,7 +1277,7 @@ const NODES = [
     desc: "按基准依次执行评测，根据所选引擎分配任务，汇总预测并保存评分结果。",
     apis: ["evaluate(suite, model_config, output_path=None, limit=None, *, batch_size=None)", "_score(module, benchmark, samples, predictions)"],
     does: [
-      "续跑前检查评测范围和 --limit 是否一致，跳过已有结果的基准",
+      "续评前核对已有基准的评分协议、数据划分、--limit、模型权重路径和 LoRA 路径，跳过已完成的基准",
       "加载模型前遍历待跑项，确认 samples.jsonl 存在，缺失直接抛 FileNotFoundError",
       "Transformers 按批次分配样本。使用 vLLM 时，CPU 线程按题并发调用 predict()，由引擎分配生成请求",
       "主进程按原题序汇总预测并统一评分。GPU_SCORER=True 的基准在所有评测模型释放后评分"
@@ -1295,7 +1299,7 @@ const NODES = [
     does: [
       "read_config() 加载 YAML 并展开路径中的 ~ 和环境变量",
       "load_suite() 按套件路径解析 data_root、output_root 和子 benchmark YAML",
-      "结合 data_subdir（如 quantiphy-uniform16）写入 data_dir 并设置默认 score_seed",
+      "按 data_subdir 写入 data_dir，在筛选基准前记录整个套件的协议标识",
       "按 --bench 顺序过滤；传入不存在的名称直接抛 KeyError"
     ],
     calls: "被 cli.py 与 test_runner.py 调用"
@@ -1311,10 +1315,11 @@ const NODES = [
     calls: "被 runner.py 调用"
   },
   { group: "核心引擎", name: "common.py", path: "src/vlm_phys_eval/common.py", tag: "公共函数", cls: "tag-blue",
-    desc: "各基准共用的预测和指标计算函数。",
-    apis: ["predict_once(sample, model, config)", "generate_batch(model, conversations, config)", "metric(name, value, n, group='overall', unit='percent')", "accuracy_metrics(rows, groups=())"],
+    desc: "各基准共用的预测、答案处理和指标计算函数。",
+    apis: ["strip_thinking(text)", "final_answer(text)", "predict_once(sample, model, config)", "generate_batch(model, conversations, config)", "metric(name, value, n, group='overall', unit='percent')", "accuracy_metrics(rows, groups=())"],
     does: [
-      "predict_once() 直接调 model.generate(sample['messages'], config['generation'])",
+      "strip_thinking() 去掉推理内容。final_answer() 识别明确标注的最终答案",
+      "predict_once() 调用 model.generate(sample['messages'], config['generation'])",
       "metric() 构造标准五元组指标字典",
       "accuracy_metrics() 统计 overall 及指定标量 metadata 分组的百分比准确率"
     ],
@@ -1360,42 +1365,43 @@ const NODES = [
     ],
     calls: "由 configs/models/vllm.yaml 中的 qwen3_vl_vllm 指定"
   },
-  { group: "评测基准与官方解析器", name: "benchmarks/*.py", path: "src/vlm_phys_eval/benchmarks/*.py", files: 8, tag: "评测协议", cls: "tag-purple",
-    desc: "8 个独立评测模块，各自持有数据整理、提示词、抽帧规则、官方解析和指标定义。",
+  { group: "评测基准与评分", name: "八项基准", path: "src/vlm_phys_eval/benchmarks/", files: 8, tag: "评测协议", cls: "tag-purple",
+    desc: "八个基准各自定义数据整理、提示词、抽帧规则、答案解析与指标计算。",
     apis: ["prepare(config, destination)", "predict(sample, model, config)", "predict_batch(samples, model, config)", "score(samples, predictions, config)", "GPU_SCORER（仅 lingoqa）"],
     does: [
       "vLLM 使用各基准的单题 predict()。Transformers 批量推理时，QuantiPhy 与 IntPhys 2 通过 predict_batch() 保留重试和多轮生成规则，其余六项直接调用 generate_batch()",
-      "score() 接收对齐的 (samples, predictions) 并返回含 metrics 与官方附加汇总的字典",
+      "score() 接收对齐的 (samples, predictions)，返回指标、逐题结果及基准特有的汇总信息",
       "prepare() 保留用于新环境离线整理原始数据集"
     ],
-    calls: "调用 common.py、data.py、vendor/*；由 runner.py 驱动"
+    calls: "由 runner.py 调用，使用共用的预测和评分函数"
   },
-  { group: "评测基准与官方解析器", name: "vendor/*", path: "src/vlm_phys_eval/vendor/*", files: 6, tag: "官方解析器与提示词", cls: "tag-slate",
-    desc: "运行时直接调用的 5 个上游官方解析器与 1 个 MMMU 提示词 YAML。",
-    apis: ["quantiphy_parser.py", "paibench_u_parser.py + lmms_mcq_extract.py", "mindcube_answer.py", "mmmu_eval.py + mmmu_prompt.yaml"],
+  { group: "评测基准与评分", name: "答案解析与提示词", path: "src/vlm_phys_eval/", files: 3, tag: "解析与提示词", cls: "tag-slate",
+    desc: "四个基准共用选择题解析，两项共用二分类解析。MMMU 使用上游发布的零样本提示词。",
+    apis: ["choice.py", "benchmarks/binary.py", "vendor/mmmu_prompt.yaml"],
     does: [
-      "原样保留官方提取、归一化、单位处理和随机回退行为",
-      "测试专用的官方脚本已全部移至 tests/fixtures/，不混入运行时源码"
+      "parse_choice() 识别本题的明确字母或唯一匹配的选项全文",
+      "binary_answer() 识别 Yes/No，数字模式只接受独立的 1 或 0",
+      "无法确定答案的选择题和二分类题计错"
     ],
-    calls: "仅被对应的 benchmark 模块导入"
+    calls: "选择题由 ERQA、PAI-Bench-U、MindCube 和 MMMU 调用。二分类题由 IntPhys 2 和 MME 调用。"
   },
   { group: "配置与测试", name: "configs/*", path: "configs/{full,benchmarks/*,models/*}.yaml", files: 13, tag: "配置", cls: "tag-amber",
     desc: "套件、单 benchmark 生成参数与模型权重路径配置。",
     apis: ["configs/full.yaml", "configs/benchmarks/*.yaml（8 个文件）", "configs/models/{base,finetuned,merged.example,vllm}.yaml"],
     does: [
-      "full.yaml 定义 8 项顺序（lingoqa 排最后）与默认 data_root / output_root / score_seed",
+      "full.yaml 定义八项基准的顺序、data_root 和 output_root，LingoQA 排在最后",
       "各基准的 YAML 配置定义评测协议、生成参数与数据目录",
       "model YAML 描述权重路径、adapter 类路径与设备映射"
     ],
     calls: "由 config.py 读取"
   },
-  { group: "配置与测试", name: "tests/test_*.py", path: "tests/test_*.py", files: 7, tag: "单元测试", cls: "tag-slate",
-    desc: "覆盖主流程与官方评分回归的单元测试集。",
-    apis: ["test_runner.py", "test_qwen3_vl.py", "test_vllm.py", "test_training.py", "test_numeric_general.py", "test_spatial_benchmarks.py", "test_video_benchmarks.py"],
+  { group: "配置与测试", name: "tests/test_*.py", path: "tests/test_*.py", files: 9, tag: "单元测试", cls: "tag-slate",
+    desc: "覆盖主流程及八个基准评分规则的单元测试。",
+    apis: ["test_runner.py", "test_qwen3_vl.py", "test_vllm.py", "test_training.py", "test_quantiphy.py", "test_mmmu.py", "test_mme.py", "test_spatial_benchmarks.py", "test_video_benchmarks.py"],
     does: [
       "测试多进程任务分配、批量推理、按题序评分、断点续评和延后执行 GPU 评分",
       "用模拟的 vLLM 引擎测试多卡配置、并发请求、LoRA 加载、视频帧复用、数值题重试及 Lingo-Judge 启动顺序",
-      "用 tests/fixtures/ 中的官方评估脚本和已发布输出做全量分数对照"
+      "覆盖单位和阈值、选择题与二分类题、开放题数值、六次平均、图片配对及空白回答等评分案例"
     ],
     calls: "python3 -m unittest discover -s tests -v"
   }

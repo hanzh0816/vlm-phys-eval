@@ -27,7 +27,7 @@ def load_suite(path, names=None):
     for filename in suite["benchmarks"]:
         config = read_config(path.parent / filename)
         config["data_dir"] = str(Path(suite["data_root"]) / config.get("data_subdir", config["name"]))
-        config.setdefault("score_seed", suite.get("score_seed", 0))
         benchmarks[config["name"]] = config
+    suite["protocols"] = {name: config["protocol"] for name, config in benchmarks.items()}
     suite["benchmarks"] = [benchmarks[name] for name in names or benchmarks]
     return suite

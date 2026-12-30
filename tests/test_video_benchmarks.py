@@ -8,12 +8,23 @@ from vlm_phys_eval.data import read_jsonl
 
 
 class IntPhysProtocolTests(unittest.TestCase):
-    def test_official_parser_precedence_and_case(self):
-        self.assertEqual(intphys2.parse_answer("No. Yesterday it looked possible.", 0), 1)
-        self.assertEqual(intphys2.parse_answer("YES", 2), 2)
-        self.assertEqual(intphys2.parse_answer("nothing unusual", 2), 0)
-        self.assertEqual(intphys2.parse_answer("0 then 1", 1), 1)
-        self.assertEqual(intphys2.parse_answer("unknown", 1), 2)
+    def test_read_the_declared_answer_instead_of_incidental_words_or_digits(self):
+        for text, prompt, expected in [
+            ("No. Yesterday it looked possible.", 0, 0),
+            ("The ball goes through the wall.\n**NO**", 0, 0),
+            ("It looks odd. Final answer: YES.", 0, 1),
+            ("It seems possible. No.", 0, 0),
+            ("The object vanishes. Therefore, no.", 0, 0),
+            ("YES", 2, 1), ("nothing unusual", 2, 2), ("yesterday", 2, 2),
+            ("Yes or no", 2, 2), ("not yes", 2, 2),
+            ("<think>yes</think>No", 2, 0), ("<think>yes", 2, 2),
+            ("0 then 1", 1, 2), ("0.1", 1, 2), ("10", 1, 2), ("-1", 1, 2),
+            ("frame 1", 1, 2), ("1.", 1, 1), ("(0)", 1, 0),
+            (r"\boxed{0}", 1, 0), ("Frame 1 appears wrong. Final Answer: 0", 1, 0),
+            ("yes", 1, 2), ("1", 0, 2),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(intphys2.parse_answer(text, prompt), expected)
 
     def test_every_prompt_and_repeat_has_distinct_request(self):
         class StubModel:
@@ -40,7 +51,7 @@ class IntPhysProtocolTests(unittest.TestCase):
         self.assertEqual([trial["text"] for trial in b], [f"b{i}" for i in range(6)])
         self.assertEqual([(t["prompt"], t["repeat"]) for t in a], [(i, r) for i in range(3) for r in (1, 2)])
 
-    def test_best_is_selected_independently_for_each_group(self):
+    def test_groups_average_the_same_trials_and_count_invalid_answers_as_wrong(self):
         samples = [
             {"id": "a", "target": 1, "metadata": {"property": "Permanence", "difficulty": "Easy", "camera": "FixedCamera"}},
             {"id": "b", "target": 1, "metadata": {"property": "Solidity", "difficulty": "Hard", "camera": "MovingCamera"}},
@@ -50,22 +61,33 @@ class IntPhysProtocolTests(unittest.TestCase):
             [{"prompt": 0, "repeat": 1, "text": "invalid"}, {"prompt": 0, "repeat": 2, "text": "yes"}],
         ]
         result = intphys2.score(samples, predictions, {})
-        selected = result["selected_trials"]
-        self.assertEqual(selected["overall"]["value"], 50)
-        self.assertEqual(selected["property/Permanence"]["trial"], "p0/r1")
-        self.assertEqual(selected["property/Solidity"]["trial"], "p0/r2")
+        accuracy = {r["group"]: r["value"] for r in result["metrics"] if r["name"] == "accuracy"}
+        self.assertEqual(accuracy["overall"], 50)
+        self.assertEqual(accuracy["property/Permanence"], 50)
+        self.assertEqual(accuracy["property/Solidity"], 50)
+        self.assertEqual(accuracy["trial/p0/r1/property/Permanence"], 100)
+        self.assertEqual(accuracy["trial/p0/r2/property/Permanence"], 0)
         invalid = next(row for row in result["metrics"] if row["name"] == "invalid" and row["group"] == "trial/p0/r1/overall")
         self.assertEqual(invalid["value"], 50)
         self.assertEqual(invalid["n"], 2)
         self.assertEqual([trial["text"] for trial in result["samples"][0]["trials"]], ["yes", "no"])
-        self.assertNotIn("prediction", result["samples"][0])
+        self.assertNotIn("selected_trials", result)
+
+    def test_headline_means_all_six_trials_with_video_denominator(self):
+        samples = [{"id": "v", "target": 1,
+                    "metadata": {"property": "Solidity", "difficulty": "Easy", "camera": "FixedCamera"}}]
+        trials = [{"prompt": p, "repeat": r, "text": text} for p, answers in
+                  enumerate([("yes", "no"), ("1", "1"), ("?", "no")]) for r, text in enumerate(answers, 1)]
+        result = intphys2.score(samples, [trials], {})
+        headline = next(row for row in result["metrics"] if row["group"] == "overall")
+        self.assertEqual((headline["value"], headline["n"]), (50, 1))
 
     def test_notebook_unmapped_environment_stays_in_overall(self):
         sample = {"id": "unknown_env", "target": 1,
                   "metadata": {"property": "Permanence", "difficulty": None, "camera": "MovingCamera", "Difficulty": "Unknown"}}
         prediction = [{"prompt": 0, "repeat": 1, "text": "yes"}]
         result = intphys2.score([sample], [prediction], {})
-        self.assertEqual(result["selected_trials"]["overall"]["n"], 1)
+        self.assertEqual(next(r["n"] for r in result["metrics"] if r["group"] == "overall"), 1)
         self.assertFalse(any("difficulty/" in row["group"] for row in result["metrics"]))
 
 
@@ -97,12 +119,14 @@ class ERQAProtocolTests(unittest.TestCase):
             {"type": "image", "path": "beyond"}, {"type": "text", "text": "AB"},
         ])
 
-    def test_official_exact_match_does_not_extract_letter_from_prose(self):
-        samples = [{"id": str(i), "target": "A", "metadata": {"question_type": "spatial", "image_mode": "single"}} for i in range(3)]
+    def test_erqa_explicit_answers_preserve_question_and_image_groups(self):
+        metadata = {"question_type": "spatial", "image_mode": "single",
+                    "question": "Which object? A. Ball B. Cube C. Cup D. Wood"}
+        samples = [{"id": str(i), "target": "A", "metadata": metadata} for i in range(3)]
         predictions = [" A. ", "The answer is A.", "(A)"]
         result = erqa.score(samples, predictions, {})
-        self.assertEqual([row["correct"] for row in result["samples"]], [True, False, False])
-        self.assertAlmostEqual(result["metrics"][0]["value"], 100 / 3)
+        self.assertEqual([row["correct"] for row in result["samples"]], [True, True, True])
+        self.assertEqual(result["metrics"][0]["value"], 100)
         self.assertEqual({row["group"] for row in result["metrics"]}, {"overall", "question_type/spatial", "image_mode/single"})
 
 
@@ -149,9 +173,18 @@ class LingoQAProtocolTests(unittest.TestCase):
         self.assertNotIn("Stops", str(samples[0]["messages"]))
 
     def test_judge_preprocess_leaves_question_case_unchanged(self):
-        texts = lingoqa.judge_inputs("What Happens?", ["  STOPS\n", "BRAKES"], "\nStops  ", "[CLS]")
+        texts = lingoqa.judge_inputs("What Happens?", ["  STOPS\n", "BRAKES"],
+                                     "<think>Driving fast</think>\nStops  ", "[CLS]")
         self.assertEqual(texts[0], "[CLS]\nQuestion: What Happens?\nAnswer: stops\nStudent: stops")
         self.assertEqual(len(texts), 2)
+
+    def test_blank_and_reasoning_only_responses_cannot_receive_credit(self):
+        samples = self._samples()
+        predictions = [" \n", "<think>The car stops.</think>"]
+        result = lingoqa.score_from_logits(samples, predictions, [[5.0, 2.0], [1.0, 3.0]])
+        self.assertEqual(result["metrics"][0]["value"], 0)
+        self.assertEqual(result["metrics"][0]["n"], 2)
+        self.assertEqual([r["prediction"] for r in result["samples"]], predictions)
 
     def test_judge_batches_reference_pairs_and_short_final_batch(self):
         import torch

@@ -1,5 +1,5 @@
 name: quantiphy
-protocol: original-zero-shot-uniform-16-frames
+protocol: v2-quantiphy-zero-shot-uniform-16-frames
 data_subdir: quantiphy-uniform16
 num_frames: 16
 generation:

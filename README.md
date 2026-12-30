@@ -1,6 +1,8 @@
 # VLM physical understanding evaluation
 
-项目只保留[全量评测](configs/full.yaml)。八个基准按四类能力展示，各自使用完整评测集和官方指标。一次运行评测一个模型，所有可见 GPU 共同处理当前基准，主进程按基准将结果写入同一个 JSON 文件。
+项目只保留[全量评测](configs/full.yaml)。八个基准按四类能力展示，各自使用完整评测集。一次运行评测一个模型，所有可见 GPU 共同处理当前基准，主进程按基准将结果写入同一个 JSON 文件。
+
+**八项评测统一使用 [v2 评分协议](docs/protocols.md)。** 旧版代码保存在 Git 标签 `official_eval`。升级后请为每个模型指定新的 `--output` 并重新评测。原结果只保存汇总指标，无法从中重新计算新分数。新旧结果分开保存、导出和比较。
 
 评测数据、提示词、抽帧和评分属于 benchmark；权重加载、chat template、张量处理和生成属于 model adapter。第一版提供 Qwen3-VL 的 base、PEFT LoRA 和 merged checkpoint 加载，新增其他 VLM 只需按约定实现一个模型适配器。
 
@@ -29,17 +31,17 @@ uv pip install --torch-backend=cu128 -e '.[vllm]'
 # 可选，在四张卡上试跑 MME 前 128 题
 CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
   --model configs/models/vllm.yaml --bench mme --limit 128 \
-  --output outputs/smoke-mme-uni.json
+  --output outputs/v2/smoke-mme-uni.json
 
 # 四卡评测基础模型，默认每卡最多同时调度 4 条序列
 CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
-  --model configs/models/vllm.yaml --output outputs/base-uni.json
+  --model configs/models/vllm.yaml --output outputs/v2/base-uni.json
 
 # 八卡评测同一份 LoRA
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
   --model configs/models/vllm.yaml --batch-size 4 \
   --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-190 \
-  --output outputs/mjcf-full-190-uni.json
+  --output outputs/v2/mjcf-full-190-uni.json
 ```
 
 选择分配给本次评测的 GPU。程序按可见卡数设置原生数据并行（DP），每张卡加载一份完整模型（TP=PP=1）。`distributed_executor_backend: uni` 让每个副本的 EngineCore 直接执行推理，省去额外的 GPU worker 子进程。CPU 线程并发准备媒体并按题提交请求，vLLM 动态分配请求，各卡独立执行连续批处理。
@@ -58,18 +60,18 @@ python3 -m pip install -e .
 # 每个基准的前 2 题
 CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml \
-  --limit 2 --output outputs/smoke-base.json
+  --limit 2 --output outputs/v2/smoke-base.json
 
 # 八张卡共同评测基础模型，每张卡每批最多处理两条样本
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
   --model configs/models/base.yaml --batch-size 2 \
-  --output outputs/base-full.json
+  --output outputs/v2/base-full.json
 
 # 在所有可见 GPU 上评测同一份 LoRA
 vlm-phys-eval \
   --model configs/models/base.yaml \
   --adapter ~/models/MJCF-Full/checkpoint-190 --name MJCF-Full-190 \
-  --output outputs/mjcf-full-190.json
+  --output outputs/v2/mjcf-full-190.json
 ```
 
 MJCF-Full 使用 Pilot 训练集的 24,240 个视角，经过 190 次参数更新，学习根据 RGB-D 图像生成静态 MJCF。评测已合并的权重时，参考 `configs/models/merged.example.yaml`。用 `--name` 指定结果中的模型名。
@@ -80,36 +82,34 @@ MJCF-Full 使用 Pilot 训练集的 24,240 个视角，经过 190 次参数更�
 
 ### 评分与续评
 
-主进程按原题序汇总当前基准的全部预测，调用该基准的评分程序。IntPhys 2 的每段视频仍生成六次回答，六次共用解码后的帧。QuantiPhy 只对未解析出数值的题目重试。评测所用的 GPU 数和批量大小与结果文件中的训练参数 `experiment.training` 相互独立。
+MMMU 每题最多生成 2,048 个 token，给需要计算的题目留出生成最终答案的空间。主进程按原题序汇总当前基准的全部预测。评分时忽略 `<think>` 中的推理内容。选择题只接受题目提供的选项，支持明确的选项字母或唯一匹配的选项全文。无法确定选择时计错，并计入 `unparsed_count`。IntPhys 2 每段视频使用三条提示，每条生成两次，总体与分组准确率都取六次结果的均值。
 
-QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.jsonl`。
+QuantiPhy 读取 `data/quantiphy-uniform16/samples.jsonl`，等距采样最多 16 帧。按题目指定的单位换算数值并取绝对值，零值无效且立即停止。无法解析或单位不兼容时重试，每题总计最多生成五次。
 
 使用 `--bench quantiphy --bench mme` 可以只跑 QuantiPhy 和 MME，每项仍覆盖完整评测集。`--limit` 只用于调试，结果单独保存，不导入看板。若更改了 `--limit` 或切换到全量评测，请另选 `--output` 文件。
 
-[LingoQA](configs/benchmarks/lingoqa.yaml) 使用 `official-lingo-judge-project-greedy-question-max512` 协议。Transformers 和 vLLM 都对原题贪心解码，每题最多生成 512 个 token。若旧结果已包含 LingoQA，使用 `--bench lingoqa` 和新的 `--output` 路径单独重评，保留旧结果的协议名和分数。
+只有 [LingoQA](configs/benchmarks/lingoqa.yaml) 需要 GPU 评分。两种推理引擎都对原题贪心解码，每题最多生成 512 个 token。所有基准完成推理并释放评测模型后，Lingo-Judge 复用第一张可见 GPU（`cuda:0`），无需预留显卡。每批最多处理 32 题。去除推理内容后为空的回答计错，其他回答取两条参考答案对应的最大 logit，大于 0 时判对。
 
-八项中只有 LingoQA 需要 GPU 评分。所有基准完成推理并释放评测模型后，Lingo-Judge 复用第一张可见 GPU（`cuda:0`），无需预留显卡。它每批最多处理 32 题，分别取每题两条参考答案的最大 logit。
-
-每完成一项评分，程序就把指标写入结果文件。中断后重跑同一命令，已写入的基准会跳过，未完成的基准从头评测。更换模型、推理引擎、评测配置或 LoRA 绝对路径时，使用新的 `--output` 文件。
+每完成一项评分，程序就把指标写入结果文件。中断后重跑同一命令，已写入的基准会跳过，未完成的基准从头评测。即使只指定一项 `--bench`，文件中已有基准的协议与当前套件不一致时，程序也会拒绝续评。更换基础模型或合并权重的路径、LoRA 绝对路径时，程序也会拒绝续评。更换推理引擎或评测配置时，请使用新的 `--output` 文件。
 
 ## 覆盖范围
 
 | 能力 | 基准 | 全量规模 | 主要输出 |
 |---|---|---:|---|
 | 3D 场景感知 | MindCube full | 21,154 题 | 总体和 Among、Around、Rotation 准确率，未解析数 |
-| 3D 场景感知 | ERQA | 400 题 | 总体、分题型、单图和多图准确率 |
+| 3D 场景感知 | ERQA | 400 题 | 总体、分题型、单图和多图准确率，未解析数 |
 | 运动与物理量理解 | QuantiPhy validation | 158 题 / 24 段视频 | S2、D2、S3、D3 四类 MRA 及宏平均，背景和对象分组，无效答案比例 |
-| 物理规律与事件推理 | IntPhys 2 Main | 1,012 段视频 / 253 个场景 | 六次试验的准确率和无效率，各指标最优试验，按属性、难度、相机分组 |
-| 物理规律与事件推理 | PAI-Bench-U | 1,214 题 | 总体、类别和子类别准确率，随机回退数 |
+| 物理规律与事件推理 | IntPhys 2 Main | 1,012 段视频 / 253 个场景 | 六次试验各自的准确率和无效率，总体及按属性、难度、相机分组的平均准确率 |
+| 物理规律与事件推理 | PAI-Bench-U | 1,214 题 | 总体、类别和子类别准确率，未解析数 |
 | 物理规律与事件推理 | LingoQA evaluation | 500 题 / 100 个场景 | Lingo-Judge 准确率 |
-| 通用能力 | MMMU validation | 900 题 / 30 个学科 | 总体、六个领域、30 个学科和各题型准确率 |
-| 通用能力 | MME | 2,374 题 / 14 项任务 | 各任务 acc、acc+，感知和认知两项得分 |
+| 通用能力 | MMMU validation | 900 题 / 30 个学科 | 总体、六个领域、30 个学科和各题型准确率，未解析数 |
+| 通用能力 | MME | 2,374 题 / 14 项任务 | 各任务逐题准确率 acc、完整题对中两题都答对的比例 acc+，感知和认知两项得分 |
 
-所有指标保留原单位和分母，不合并成一个“物理能力总分”。详细协议、固定版本与数据目录见 [docs/protocols.md](docs/protocols.md)，完整结构说明见 [docs/project-guide.html](docs/project-guide.html)。
+各基准独立计分。详细规则、固定版本与数据目录见 [docs/protocols.md](docs/protocols.md)，完整结构说明见 [docs/project-guide.html](docs/project-guide.html)。
 
 ## 结果文件
 
-默认输出到 `outputs/<model_name>.json`（可用 `--output` 指定路径）：
+默认写入 `outputs/<model_name>.json`。下例为结果结构节选，省略了各项 `metrics` 的内容和部分汇总字段。QuantiPhy 和 MME 保留 `official` 字段名以便导出，评分规则以 `protocol` 为准。
 
 ```json
 {
@@ -123,8 +123,8 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
     }
   },
   "benchmarks": {
-    "quantiphy": { "protocol": "...", "n": 158, "metrics": [...], "official": {...} },
-    "intphys2": { "protocol": "...", "n": 1012, "metrics": [...], "selected_trials": {...} }
+    "quantiphy": { "protocol": "v2-quantiphy-zero-shot-uniform-16-frames", "n": 158, "metrics": [] },
+    "intphys2": { "protocol": "v2-intphys2-main-1fps-3prompts-2repeats-mean", "n": 1012, "metrics": [], "aggregation": "mean accuracy across prompts and repeats" }
   }
 }
 ```
@@ -141,18 +141,18 @@ QuantiPhy 采用 16 帧等距采样，读取 `data/quantiphy-uniform16/samples.j
 
 训练样本数表示本阶段训练集的大小。程序默认省略优化步数。导入看板前可在结果 JSON 中手动填写 `experiment.training.steps`，续评和导出都会保留已填写的值。
 
-若旧结果缺少训练信息，可用相同的 checkpoint、基准和输出路径重跑原评测命令。已完成的基准不会重复推理。
+若同一协议的结果缺少训练信息，可用相同的 checkpoint、基准和输出路径重跑原评测命令。已完成的基准不会重复推理。评测使用的 GPU 数和批量大小与 `experiment.training` 中的训练参数相互独立。
 
 ## 导入评测看板
 
-将全量评测结果导入 [PhysSpec · VLM 评测看板](https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site) 时，可用 [scripts/print_result.py](scripts/print_result.py) 指定方法名和基础模型。每条命令输出一行 JSON，包含各项成绩和已有的训练参数。将对应的一整行粘贴到看板中即可。
+将全量评测结果导入 [PhysSpec · VLM 评测看板](https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site) 时，可用 [scripts/print_result.py](scripts/print_result.py) 指定方法名和基础模型。每条命令输出一行 JSON，包含各项成绩和已有的训练参数。将对应的一整行粘贴到看板中即可。脚本仍能导出旧版结果，保留原协议和已有的历史评分字段，导出时不重新计分。
 
 ```bash
-python3 scripts/print_result.py outputs/base-full.json \
+python3 scripts/print_result.py outputs/v2/base-full.json \
   --name Base --base-model Qwen3-VL-4B-Instruct
-python3 scripts/print_result.py outputs/mjcf-full-190.json \
+python3 scripts/print_result.py outputs/v2/mjcf-full-190.json \
   --name MJCF-Full --base-model Qwen3-VL-4B-Instruct
-python3 scripts/print_result.py outputs/physevolve.json \
+python3 scripts/print_result.py outputs/v2/physevolve.json \
   --name PhysEvolve --base-model Qwen3-VL-8B-Instruct
 ```
 
@@ -170,4 +170,4 @@ python3 scripts/print_result.py outputs/physevolve.json \
 python3 -m unittest discover -s tests -v
 ```
 
-测试覆盖进程间的 GPU 分配、模拟 vLLM 引擎的请求调度、批量预测与题序恢复、多图顺序、视频采样、多轮生成、官方评分器对照、按基准续评和 Lingo-Judge 批量评分。
+测试覆盖进程间的 GPU 分配、模拟 vLLM 引擎的请求调度、批量预测与题序恢复、多图顺序、视频采样、多轮生成、各类答案解析与指标计算、按基准续评和 Lingo-Judge 批量评分。

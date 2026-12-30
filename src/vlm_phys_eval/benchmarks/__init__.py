@@ -1,1 +1,1 @@
-"""Benchmark-specific input and official scoring protocols."""
+"""Benchmark-specific inputs, generation and scoring."""

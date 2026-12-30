@@ -1,5 +1,5 @@
 name: erqa
-protocol: official-harness-openai-generation
+protocol: v2-erqa-choice
 generation:
   max_new_tokens: 300
   do_sample: false

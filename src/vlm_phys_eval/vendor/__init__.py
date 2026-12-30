@@ -1,1 +1,1 @@
-"""Published benchmark parsers and reference scoring programs; see source notes."""
+"""MMMU zero-shot prompt template from the upstream release (b26bdef)."""

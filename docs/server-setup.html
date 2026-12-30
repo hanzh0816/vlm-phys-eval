@@ -233,7 +233,7 @@ judge:
   path: data/lingoqa/judge
   device: cuda:0</pre></dd>
 <dt>本机生成</dt><dd><code>data/lingoqa/samples.jsonl</code>。同一道题的两条参考答案合并到一条记录中。评测直接读取解压后的图片，并在生成完成后加载本机的 Lingo-Judge。</dd>
-<dt>评测协议</dt><dd><code>official-lingo-judge-project-greedy-question-max512</code>。评测模型每题最多生成 512 个 token，Lingo-Judge 的分词器输入上限仍为 128 个 token。</dd>
+<dt>评测协议</dt><dd><code>v2-lingo-judge-greedy-question-max512</code>。评测模型每题最多生成 512 个 token，Lingo-Judge 的分词器输入上限为 128 个 token。评分时去掉 <code>&lt;think&gt;</code> 中的推理内容，剩余回答为空时计错。</dd>
 </dl>
 <details><summary>单独下载 Lingo-Judge 权重</summary>
 <pre>hf download wayveai/Lingo-Judge \
@@ -255,6 +255,7 @@ judge:
 </section>
 <section id="run">
 <h2><a class="back" href="#top">目录 ↑</a><span class="num">05</span>运行评测</h2>
+<aside>当前八项基准统一采用 <a href="protocols.md">v2 评分规则</a>。旧版实现在 Git 标签 <code>official_eval</code> 中。升级后请指定新文件重新评测，以下示例将结果放在 <code>outputs/v2/</code> 下。新旧分数分开导出和比较。</aside>
 <p>在项目根目录激活 <code>.venv-vllm</code>（vLLM）或 <code>.venv</code>（Transformers），用 <code>--bench</code> 选择已生成清单的基准。命令默认使用所有可见 GPU。用 <code>CUDA_VISIBLE_DEVICES=0</code> 指定单卡，或用 <code>CUDA_VISIBLE_DEVICES=0,2</code> 选用两张卡。</p>
 <p>两种引擎都在每张可见 GPU 上加载一份完整模型，按顺序评测各项基准。<code>--batch-size</code> 的含义取决于推理引擎。</p>
 <ul>
@@ -267,36 +268,36 @@ judge:
 <p>初次在一台机器上运行时，可以用四张卡试跑 MME 前 128 题。将卡号替换为分配给本次任务的 GPU，试跑和全量评测使用不同的结果文件。</p>
 <pre>CUDA_VISIBLE_DEVICES=0,1,2,3 vlm-phys-eval \
   --model configs/models/vllm.yaml --bench mme --limit 128 \
-  --output outputs/smoke-mme-uni.json</pre>
+  --output outputs/v2/smoke-mme-uni.json</pre>
 <h3>只评测 QuantiPhy-val 和 ERQA</h3>
 <pre>CUDA_VISIBLE_DEVICES=0 vlm-phys-eval \
   --model configs/models/base.yaml --name Base \
   --bench quantiphy --bench erqa \
-  --output outputs/base/results.json</pre>
+  --output outputs/v2/base/results.json</pre>
 <h3>单独重评 LingoQA</h3>
-<p>旧结果文件中已完成的基准会被跳过。要用 512 个 token 的生成上限重评全部 500 题，沿用原来的模型和推理引擎，另选输出文件。以下示例使用 vLLM 和基础模型。评测 LoRA 时请加上原来的 <code>--adapter</code> 并更换输出路径。</p>
+<p>要单独重评全部 500 题，请沿用原来的模型和推理引擎，另选输出文件。以下示例使用 vLLM 和基础模型。评测 LoRA 时请加上原来的 <code>--adapter</code> 并更换输出路径。</p>
 <pre>vlm-phys-eval --model configs/models/vllm.yaml \
-  --bench lingoqa --output outputs/base-uni/lingoqa-max512.json</pre>
+  --bench lingoqa --output outputs/v2/base-uni/lingoqa-max512.json</pre>
 <h3>用八张卡评测全部八项</h3>
 <p>省略 <code>--bench</code> 时默认评测 <code>configs/full.yaml</code> 中的全部基准。以下示例分别使用 vLLM 和 Transformers，结果保存在各自的目录中。</p>
 <pre>CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
   --model configs/models/vllm.yaml --name Base-vLLM --batch-size 4 \
-  --output outputs/base-uni/results.json</pre>
+  --output outputs/v2/base-uni/results.json</pre>
 <pre>CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 vlm-phys-eval \
   --model configs/models/base.yaml --name Base --batch-size 2 \
-  --output outputs/base-full/results.json</pre>
+  --output outputs/v2/base-full/results.json</pre>
 <h3>评测带 LoRA 的模型</h3>
 <p>把 <code>--adapter</code> 后的示例路径换成本机的 LoRA 权重目录，目录名可以自定。下例在全部可见 GPU 上使用 vLLM。使用 Transformers 时，将 <code>--model</code> 改为 <code>configs/models/base.yaml</code>，并指定独立的输出文件。</p>
 <pre>vlm-phys-eval \
   --model configs/models/vllm.yaml \
   --adapter ~/models/my-lora/checkpoint-190 --name my-lora-190 \
-  --output outputs/my-lora-190/results.json</pre>
+  --output outputs/v2/my-lora-190/results.json</pre>
 <p>只复制权重也能评测。如需自动读取训练参数，请在本例的 <code>~/models/my-lora/</code> 下保留训练时的 <code>args.json</code>。SFT 还可保留 <code>config.json</code> 和 <code>data/train.jsonl</code>，CE 或 DPO 可保留 <code>settings.json</code>。优化步数可在导入看板前手动填入结果 JSON 的 <code>experiment.training.steps</code>。</p>
-<p>每个 checkpoint 和每套评测配置使用独立的输出文件。主进程按原题序汇总预测，每完成一项评分就写入结果。中断后重跑同一命令时，程序跳过已写入的基准，未完成的基准从头评测。</p>
+<p>每个 checkpoint 和每套评测配置使用独立的输出文件。主进程按原题序汇总预测，每完成一项评分就写入结果。中断后重跑同一命令时，程序跳过已写入的基准，未完成的基准从头评测。即使只指定一项 <code>--bench</code>，文件中已有基准的协议与当前套件不一致时，程序也会拒绝续评。</p>
 <p>八项中只有 LingoQA 需要 GPU 评分。推理引擎释放后，Lingo-Judge 默认复用第一张可见 GPU（<code>cuda:0</code>）。例如设置 <code>CUDA_VISIBLE_DEVICES=2,3,4,6</code> 时，四张卡都参与推理，随后用 2 号卡评分。评分每批最多处理 32 题，独立于推理的 <code>--batch-size</code>。</p>
 <h3>导出全量评测结果</h3>
 <p>使用实际的结果文件路径和基础模型名称。下例假设上述 LoRA 基于 <code>Qwen3-VL-4B-Instruct</code> 微调。将命令输出的整行 JSON 粘贴到 <a href="https://physspec-vlm-eval.hanzhonghui0816.chatgpt.site">PhysSpec · VLM 评测看板</a>。</p>
-<pre>python3 scripts/print_result.py outputs/my-lora-190/results.json \
+<pre>python3 scripts/print_result.py outputs/v2/my-lora-190/results.json \
   --name my-lora-190 --base-model Qwen3-VL-4B-Instruct</pre>
 <p><code>--base-model</code> 只用于导出，填写模型名称，无需提供权重路径。省略该参数时，脚本保留结果文件中已有的 <code>experiment.base_model</code>。给旧结果添加基础模型信息无需重新评测。</p>
 </section>

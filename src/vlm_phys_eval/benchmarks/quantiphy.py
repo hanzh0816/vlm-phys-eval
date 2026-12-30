@@ -1,18 +1,18 @@
-"""QuantiPhy validation: Original zero-shot, uniform frame sampling, official MRA."""
+"""QuantiPhy validation: uniform frame sampling and unit-aware numerical scoring."""
 
 import csv
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 
-from ..common import generate_batch, metric
+from ..common import final_answer, generate_batch, metric
 from ..data import hf_snapshot, write_jsonl
-from ..vendor.quantiphy_parser import build_context_prefix, parse_number
 
 SOURCE_COMMIT = "aa8daa7a5736ce3514ed985189ad27ef4a2e6e68"
 DATA_REVISION = "2d56ff31c22c12bf377b2c2092ff229d291fd830"
 CATEGORIES = ("S2", "D2", "S3", "D3")
-THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95)
+ERROR_LIMITS = (0.90, 0.80, 0.70, 0.60, 0.50, 0.40, 0.30, 0.20, 0.10, 0.05)
 SYSTEM_PROMPT = (
     "You are an expert video analyst specializing in physics measurements.\n"
     "Analyze the video frames carefully and provide ONLY the numerical answer with units. No explanation or reasoning needed.\n"
@@ -20,6 +20,65 @@ SYSTEM_PROMPT = (
     "Example: 2.5 cm\n"
     "Be as accurate as possible with measurements and calculations. Please give me an estimated answer even if you are not sure."
 )
+
+
+# Each unit maps to the power of time in the denominator and a scale in SI.
+LENGTHS = {"m": 1, "cm": 0.01, "mm": 0.001, "km": 1000, "ft": 0.3048,
+           "in": 0.0254, "yd": 0.9144}
+UNITS = {length + suffix: (power, scale) for length, scale in LENGTHS.items()
+         for power, suffix in enumerate(("", "/s", "/s2"))}
+UNITS.update({"km/h": (1, 1 / 3.6), "mph": (1, 0.44704), "g": (2, 9.80665)})
+
+
+def _unit(text):
+    text = re.sub(r"\b(kilo|centi|milli)?met(?:er|re)s?\b", lambda m: (m[1] or "")[:1] + "m", text)
+    text = re.sub(r"\bseconds?\b", "s", text.replace(" per ", "/"))
+    text = re.sub(r"[\s{}^·]", "", text.replace("²", "2").replace("⁻", "-"))
+    return text.replace("/s/s", "/s2").replace("s-2", "/s2").replace("s-1", "/s")
+
+
+def requested_unit(sample):
+    # Read only the final question, never the scale or speed given in its context.
+    prompt = sample["messages"][-1]["content"][-1]["text"]
+    question = prompt.partition("\n\nPlease answer")[0]
+    match = re.search(r"\bin (meters|c?m(?:/s(?:\^2)?)?)[?？]\s*$", question, re.I)
+    return _unit(match[1].lower()) if match else None
+
+
+def parse_number(text, unit=None):
+    """Parse one finite magnitude. A unit exponent is never an answer candidate."""
+    text = final_answer(text).lower().replace("−", "-")
+    text = re.sub(r"\\(?:mathrm|text)\{([^{}]+)\}", r"\1", text)
+    text = text.replace("$", "").replace(r"\,", " ").strip().rstrip(".。")
+    text = re.sub(r"^(?:(?:the )?(?:acceleration|velocity|speed|length|distance|height|diameter|a|v|x)\s*(?:is\b|=|:)\s*|≈\s*|approximately\s+)", "", text)
+    match = re.fullmatch(r"([+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)\s*(.*)", text)
+    if not match:
+        return math.nan
+    value = abs(float(match[1].replace(",", "")))
+    if match[2]:
+        source = _unit(match[2])
+        if source not in UNITS:
+            return math.nan
+        power, scale = UNITS[source]
+        if unit:
+            expected, dest = UNITS[unit]
+            if power != expected:
+                return math.nan
+            value *= scale / dest
+    return value if math.isfinite(value) else math.nan
+
+
+def build_context_prefix(prior, depth):
+    parts = []
+    if prior and prior.strip():
+        parts.append(f"Given that {prior.strip()}.")
+    if depth and depth.strip():
+        parts.append("Additionally, you have the following information about the distance between the objects "
+                     f"in the video and the shooting camera: {depth.strip()}")
+    context = " ".join(parts)
+    if context and context[-1] not in ".!?":
+        context += "."
+    return context + " " if context else ""
 
 
 def build_messages(row, frame_paths):
@@ -100,11 +159,12 @@ def predict(sample, model, config):
 
 def predict_batch(samples, model, config):
     values = [None] * len(samples)
+    units = [requested_unit(sample) for sample in samples]
     pending = list(range(len(samples)))
     for _ in range(5):
         answers = generate_batch(model, [samples[i]["messages"] for i in pending], config)
         for i, answer in zip(pending, answers):
-            value = parse_number(answer)
+            value = parse_number(answer, units[i])
             if not math.isnan(value):
                 values[i] = value
         pending = [i for i in pending if values[i] is None]
@@ -128,19 +188,21 @@ def _macro(rows):
 def score(samples, predictions, config):
     rows = []
     for sample, raw in zip(samples, predictions):
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            value = float("nan")
+        value = abs(raw) if raw is not None and math.isfinite(raw) else None
         target = float(sample["target"])
         metadata = sample["metadata"]
         video_type = metadata["video_type"]
         if metadata.get("video_source") in ("segmentation", "segmentaion"):
             video_type = video_type[:-1] + "X"
-        mra = sum(abs(abs(value) - target) / target < 1 - theta for theta in THRESHOLDS) / 10 if target != 0 and not math.isnan(target) else None
+        mra = None
+        if target > 0:
+            error = abs(value - target) / target if value is not None else math.inf
+            # A value on a strict error boundary must not gain a point from float rounding.
+            mra = sum(error < limit and not math.isclose(error, limit, rel_tol=1e-12)
+                      for limit in ERROR_LIMITS) / len(ERROR_LIMITS)
         rows.append({"id": sample["id"],
-                     "parsed_value": None if math.isnan(value) else abs(value), "target": target,
-                     "mra": mra, "invalid": math.isnan(value) or value == 0,
+                     "parsed_value": value, "target": target,
+                     "mra": mra, "invalid": value is None or value == 0,
                      "category": metadata["inference_type"][0] + video_type[1],
                      "bg": video_type[-1], "obj": {"S": "single", "M": "multiple"}.get(video_type[2]),
                      "metadata": metadata})

@@ -1,5 +1,5 @@
 name: mmmu
-protocol: validation-official-zero-shot
+protocol: v2-mmmu-validation-zero-shot-max2048
 generation:
-  max_new_tokens: 128
+  max_new_tokens: 2048
   do_sample: false

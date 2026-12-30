@@ -1,5 +1,5 @@
 name: mme
-protocol: original-release
+protocol: v2-mme-paired
 generation:
   max_new_tokens: 16
   do_sample: false

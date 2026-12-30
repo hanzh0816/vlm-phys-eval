@@ -3,9 +3,9 @@
 from collections import Counter
 from pathlib import Path
 
-from ..common import accuracy_metrics, metric, predict_once
+from ..choice import listed_choices, score_choices
+from ..common import predict_once
 from ..data import extract, hf_snapshot, read_jsonl, write_jsonl
-from ..vendor.mindcube_answer import extract_answer
 
 
 DATASET = "MLL-Lab/MindCube"
@@ -68,17 +68,10 @@ def prepare(config, destination):
 predict = predict_once
 
 
+def _choices(sample):
+    prompt = sample["messages"][0]["content"][-1]["text"]
+    return listed_choices(prompt.split("[Question]")[-1])
+
+
 def score(samples, predictions, config):
-    rows = []
-    for sample, prediction in zip(samples, predictions):
-        answer = extract_answer(prediction.strip())
-        rows.append({
-            "id": sample["id"], "prediction": prediction,
-            "parsed_answer": answer, "target": sample["target"],
-            "correct": answer == sample["target"],
-            "metadata": sample["metadata"],
-        })
-    metrics = accuracy_metrics(rows, groups=("question_type",))
-    metrics.append(metric("unparsed_count", sum(row["parsed_answer"] is None for row in rows),
-                          len(rows), unit="count"))
-    return {"metrics": metrics, "samples": rows}
+    return score_choices(samples, predictions, _choices, ("question_type",))

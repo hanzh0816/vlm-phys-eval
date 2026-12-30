@@ -59,7 +59,7 @@ class OfflineInferenceTests(unittest.TestCase):
                 output = evaluate(suite, self.config, Path(path) / "result.json")
             logits.assert_called_once()
             result = json.loads(output.read_text())["benchmarks"]["lingoqa"]
-            self.assertEqual(result["protocol"], "official-lingo-judge-project-greedy-question-max512")
+            self.assertEqual(result["protocol"], "v2-lingo-judge-greedy-question-max512")
 
         self.vllm.AsyncEngineArgs.assert_called_once_with(
             model=self.config["model_path"], dtype="bfloat16", enable_lora=False,
@@ -68,6 +68,23 @@ class OfflineInferenceTests(unittest.TestCase):
             mm_encoder_attn_backend="TORCH_SDPA", gpu_memory_utilization=0.5,
             max_num_batched_tokens=2048, enable_prefix_caching=False,
         )
+
+    def test_mmmu_generation_budget_and_late_conclusion(self):
+        from vlm_phys_eval.benchmarks import mmmu
+
+        bench = load_suite(CONFIGS / "full.yaml", ["mmmu"])["benchmarks"][0]
+        sample = {"id": "m", "messages": [{"role": "user", "content": [{"type": "text", "text": "?"}]}],
+                  "target": "B", "metadata": {"subject": "Math", "domain": "Science",
+                  "question_type": "multiple-choice", "index2ans": {"A": "0", "B": "1"}}}
+
+        async def generate(prompt, params, request_id, lora_request):
+            self.assertEqual(params.max_tokens, 2048)
+            yield Mock(outputs=[Mock(text="Consider (A). " * 150 + "\nFinal Answer: (B)")])
+
+        self.engine.generate = generate
+        with _predictor(self.config, 1) as predict:
+            predictions = predict(bench, [sample])
+        self.assertTrue(mmmu.score([sample], predictions, bench)["samples"][0]["correct"])
 
     def test_next_sample_starts_before_long_answer_and_order_is_restored(self):
         bench = load_suite(CONFIGS / "full.yaml", ["erqa"])["benchmarks"][0]

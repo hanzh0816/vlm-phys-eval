@@ -7,6 +7,8 @@ import numpy as np
 
 def frame_indices(total, fps, sampling):
     factor = sampling.get("frame_factor", 1)
+    if total < factor:
+        return list(range(total)), total
     minimum = math.ceil(sampling.get("min_frames", 1) / factor) * factor
     maximum = math.floor(min(sampling.get("max_frames", total), total) / factor) * factor
     count = min(max(total / fps * sampling["fps"], minimum), maximum, total)

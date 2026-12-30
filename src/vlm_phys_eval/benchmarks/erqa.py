@@ -1,11 +1,12 @@
-"""Official ERQA TFRecord preparation, visual interleaving and exact scoring.
+"""ERQA TFRecord preparation, visual interleaving and choice scoring.
 
 Adapted from embodiedreasoning/ERQA@5bba488252c5b345a43335bfb9239b6bf12bd91c.
 """
 
 from pathlib import Path
 
-from ..common import accuracy_metrics, predict_once
+from ..choice import listed_choices, score_choices
+from ..common import predict_once
 from ..data import download, write_jsonl
 
 
@@ -68,15 +69,10 @@ def prepare(config, destination):
 predict = predict_once
 
 
-def parse_answer(text):
-    return text.replace(".", "").strip().lower()
+def _choices(sample):
+    question = sample["metadata"]["question"]
+    return listed_choices(question.split("Choices:")[-1].split("Please answer directly")[0], ordered=True)
 
 
 def score(samples, predictions, config):
-    rows = []
-    for sample, text in zip(samples, predictions):
-        parsed = parse_answer(text)
-        rows.append({"id": sample["id"], "prediction": text, "parsed": parsed,
-                     "target": sample["target"], "correct": parsed == sample["target"].strip().lower(),
-                     "metadata": sample["metadata"]})
-    return {"metrics": accuracy_metrics(rows, groups=("question_type", "image_mode")), "samples": rows}
+    return score_choices(samples, predictions, _choices, ("question_type", "image_mode"))

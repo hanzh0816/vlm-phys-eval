@@ -4,7 +4,6 @@ import atexit
 import json
 import multiprocessing
 import os
-import random
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from functools import partial
@@ -114,7 +113,6 @@ def _adapter_path(config):
 
 
 def _score(module, benchmark, samples, predictions):
-    random.seed(benchmark["score_seed"])
     result = module.score(samples, predictions, benchmark)
     result.pop("samples", None)
     return {"protocol": benchmark["protocol"], "n": len(samples), **result}
@@ -127,7 +125,14 @@ def evaluate(suite, model_config, output_path=None, limit=None, *, batch_size=No
         results = json.loads(output.read_text(encoding="utf-8"))
         if results.get("limit") != limit or results.get("experiment", {}).get("split", "full") != "full":
             raise ValueError("Incompatible evaluation split or --limit. Use a different --output file.")
-        if _adapter_path(results.get("model_config", {})) != adapter:
+        protocols = suite.get("protocols") or {b["name"]: b["protocol"] for b in suite["benchmarks"]}
+        for name, previous in results["benchmarks"].items():
+            if name in protocols and previous.get("protocol") != protocols[name]:
+                raise ValueError(f"Different {name} scoring protocol. Use a different --output file.")
+        previous_model = results.get("model_config", {})
+        if previous_model.get("model_path") != model_config.get("model_path"):
+            raise ValueError("Different model weights. Use a different --output file.")
+        if _adapter_path(previous_model) != adapter:
             raise ValueError("Different LoRA checkpoint. Use a different --output file.")
     else:
         recorded = {**model_config, "adapter_path": str(adapter)} if adapter else model_config

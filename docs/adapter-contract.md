@@ -4,7 +4,7 @@
 
 - `prepare(config, destination)`：将原始数据整理为 `destination/samples.jsonl` 并返回含 `n` 的 provenance 字典（评测流程默认数据已就绪，不自动调用）。
 - 单请求基准使用 `predict = predict_once`。处理一条样本时调用 `model.generate`，处理多条时将每条样本的 `messages` 按顺序交给 `model.generate_batch`。
-- 多轮基准实现 `predict(sample, model, config)` 和 `predict_batch(samples, model, config)`。后者为每条样本返回一项预测。IntPhys 2 为每段视频保留三种提示下各两次生成的结果。QuantiPhy 每轮只重试尚未解析出数值的样本，每条样本至多生成五次。
+- 多轮基准实现 `predict(sample, model, config)` 和 `predict_batch(samples, model, config)`。后者为每条样本返回一项预测。IntPhys 2 为每段视频保留三种提示下各两次生成的结果。QuantiPhy 只重试无法解析或单位不兼容的回答，每题总计最多生成五次。零值无效，停止重试。
 - `score(samples, predictions, config)`：接收对齐的 `(samples, predictions)`，返回 `{"metrics": [...], "samples": [...], ...}`；`runner` 移除 `"samples"` 后将剩余字段写入结果 JSON。
 - 主进程按原题序汇总预测，对每个基准调用一次 `score`。声明 `GPU_SCORER = True` 的模块延后到 `Model.close()` 释放所有副本后评分。当前只有 LingoQA 使用此流程，Lingo-Judge 默认复用第一张可见卡（`cuda:0`）。
 
@@ -30,4 +30,5 @@
 
 - **样本（`samples.jsonl`）**：`{"id": str, "messages": list, "target": ..., "metadata": dict}`，媒体路径均为绝对路径。
 - **指标（`metric`）**：`{"name": str, "group": str, "value": number|null, "unit": "percent"|"points"|"count", "n": int}`。
-- **随机种子**：`runner` 先导入 benchmark 模块，再在 `_score()` 中执行 `random.seed(score_seed)`（默认 0）。
+- **评分协议**由 `configs/benchmarks/<name>.yaml` 的 `protocol` 标识，随 `n` 和 `metrics` 写入结果。评分规则变动时同步更新协议标识、[评分说明](protocols.md)和测试。续评时，程序检查结果文件中已有基准的协议是否与当前套件一致。
+- **答案解析**使用 `common.final_answer` 提取显式结论。选择题调用 `choice.parse_choice(response, choices)`，传入本题的字母到选项全文的映射。二分类题调用 `benchmarks.binary.binary_answer`。无法解析的选择题和二分类题计错。裁判模型用 `common.strip_thinking` 清除推理内容，保留其余回答。
